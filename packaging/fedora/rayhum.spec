@@ -1,5 +1,5 @@
 Name:           rayhum
-Version:        1.0.0
+Version:        1.0.1
 Release:        1%{?dist}
 Summary:        Modern desktop video and music player powered by libmpv
 License:        GPL-3.0-or-later
@@ -60,5 +60,8 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/rayhum.metainfo.
 %{_datadir}/icons/hicolor/*/apps/rayhum.png
 
 %changelog
+* Tue Dec 15 2026 Rayhum Contributors - 1.0.1-1
+- Eliminate video startup lag, add zero-FBO rounded corners, and cut RAM usage by ~75%
+
 * Tue Dec 15 2026 Rayhum Contributors - 1.0.0-1
 - Initial public release of Rayhum 1.0.0

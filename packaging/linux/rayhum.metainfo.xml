@@ -37,6 +37,11 @@
   </provides>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.0.1" date="2026-12-15">
+      <description>
+        <p>Eliminate video startup lag, add zero-FBO rounded corners, lazy-load modals and panels, and significantly reduce RAM and seekbar preview CPU usage.</p>
+      </description>
+    </release>
     <release version="1.0.0" date="2026-12-15">
       <description>
         <p>Initial public release of Rayhum.</p>

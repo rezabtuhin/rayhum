@@ -2,7 +2,7 @@
 ; Build with: iscc /DAppVersion=1.0.0 /DStageDir=dist\Rayhum packaging\windows\rayhum.iss
 
 #ifndef AppVersion
-  #define AppVersion "1.0.0"
+  #define AppVersion "1.0.1"
 #endif
 #ifndef StageDir
   #define StageDir "..\..\dist\Rayhum"
