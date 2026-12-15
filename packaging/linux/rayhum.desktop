@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Rayhum
+GenericName=Media Player
+Comment=Modern desktop video and music player powered by libmpv
+Exec=rayhum %U
+Icon=rayhum
+Terminal=false
+Categories=AudioVideo;Audio;Video;Player;TV;
+Keywords=video;audio;music;player;media;mpv;lyrics;
+MimeType=video/mp4;video/x-matroska;video/webm;video/x-msvideo;video/quicktime;video/x-flv;video/mpeg;video/mp2t;video/ogg;audio/mpeg;audio/flac;audio/x-flac;audio/ogg;audio/opus;audio/mp4;audio/wav;audio/x-wav;audio/aac;audio/x-m4a;audio/x-aiff;audio/x-ms-wma;
+StartupWMClass=rayhum
+StartupNotify=true

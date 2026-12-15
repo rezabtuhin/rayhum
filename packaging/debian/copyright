@@ -1,0 +1,28 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: Rayhum
+Source: https://github.com/rezabtuhin/rayhum
+
+Files: *
+Copyright: 2026 Rayhum Contributors
+License: GPL-3.0-or-later
+
+Files: src/LyricsManager.h src/LyricsManager.cpp
+Copyright: 2026 Rayhum Contributors
+           2025-2026 grapedjuice (ytm-rs)
+License: GPL-3.0-or-later
+Comment: TTML/LRC/QRC lyrics parsing, caching, and provider preference design
+ adapted from ytm-rs (https://github.com/grapedjuice/ytm-rs, GPL-3.0).
+
+License: GPL-3.0-or-later
+ This program is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+ .
+ This program is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ GNU General Public License for more details.
+ .
+ On Debian and Ubuntu systems, the complete text of the GNU General Public
+ License version 3 can be found in `/usr/share/common-licenses/GPL-3'.

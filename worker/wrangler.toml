@@ -1,0 +1,18 @@
+name = "rayhum-lyrics"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+
+[vars]
+# Toggle or swap any upstream provider URL without rebuilding Rayhum:
+UPSTREAM_BETTER_LYRICS = "https://lyrics-api.boidu.dev/getLyrics"
+UPSTREAM_QQ            = "https://lyrics-api.boidu.dev/qq/getLyrics"
+UPSTREAM_KUGOU         = "https://lyrics-api.boidu.dev/kugou/getLyrics"
+UPSTREAM_LYRICSPLUS    = "https://lyricsplus.binimum.org/v2/lyrics/get"
+UPSTREAM_LRCLIB        = "https://lrclib.net/api/search"
+
+# Edge cache TTLs (seconds)
+CACHE_TTL_FOUND_SEC    = "604800"
+CACHE_TTL_EMPTY_SEC    = "3600"
+
+# Abuse guard: restrict to Rayhum clients (temporarily set to "" if testing with curl/browser)
+REQUIRED_UA_PREFIX     = "Rayhum/"

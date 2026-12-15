@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.telosneural.Rayhum</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Rayhum</name>
+  <summary>Modern desktop video and music player powered by libmpv</summary>
+  <developer id="dev.telosneural">
+    <name>Rayhum Contributors</name>
+  </developer>
+  <url type="homepage">https://github.com/rezabtuhin/rayhum</url>
+  <description>
+    <p>
+      Rayhum is a native Qt 6 desktop video and music player built on libmpv.
+      It combines a Liquid Glass interface with hardware-accelerated playback,
+      a full media library, synced karaoke lyrics, live video seek previews,
+      native-resolution frame screenshots, and a tabbed file properties and
+      lossless metadata editor.
+    </p>
+    <ul>
+      <li>Hardware-accelerated video playback with live seekbar frame previews and native-resolution screenshots</li>
+      <li>Adaptive-color Audio Theater with real-time seekbar waveform and synced syllable/line lyrics</li>
+      <li>Local Video and Music library with Grid, List, Compact, and Details views, playlists, and automatic Liked Songs</li>
+      <li>Full File Properties inspector and lossless metadata tag editor (FLAC, MP3, M4A, Opus, MKV, MP4)</li>
+      <li>Dark, Light, and System themes with custom accent color picker</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">rayhum.desktop</launchable>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Video</category>
+    <category>Audio</category>
+    <category>Player</category>
+  </categories>
+  <provides>
+    <binary>rayhum</binary>
+  </provides>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="1.0.0" date="2026-12-15">
+      <description>
+        <p>Initial public release of Rayhum.</p>
+      </description>
+    </release>
+  </releases>
+</component>

@@ -1,0 +1,14 @@
+{
+  "name": "rayhum-lyrics-worker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Self-hosted Cloudflare Worker lyrics proxy for Rayhum desktop media player",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "tail": "wrangler tail"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

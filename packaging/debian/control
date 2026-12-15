@@ -1,0 +1,40 @@
+Source: rayhum
+Section: video
+Priority: optional
+Maintainer: Rayhum Contributors <rayhum@example.com>
+Build-Depends:
+ debhelper-compat (= 13),
+ cmake (>= 3.21),
+ ninja-build,
+ pkg-config,
+ qt6-base-dev,
+ qt6-declarative-dev,
+ qt6-declarative-dev-tools,
+ libqt6opengl6-dev,
+ libmpv-dev
+Standards-Version: 4.7.0
+Homepage: https://github.com/rezabtuhin/rayhum
+
+Package: rayhum
+Architecture: any
+Depends:
+ ${shlibs:Depends},
+ ${misc:Depends},
+ libmpv2,
+ libqt6sql6-sqlite,
+ qml6-module-qtquick,
+ qml6-module-qtquick-controls,
+ qml6-module-qtquick-dialogs,
+ qml6-module-qtquick-effects,
+ qml6-module-qtquick-layouts,
+ qml6-module-qtquick-shapes,
+ qml6-module-qtquick-templates,
+ qml6-module-qtquick-window
+Recommends:
+ ffmpeg,
+ flac
+Description: Modern desktop video and music player powered by libmpv
+ Rayhum is a native Qt 6 / QML desktop media player built on libmpv featuring
+ a Liquid Glass UI, hardware-accelerated playback, synced karaoke lyrics, live
+ video seek previews, native-resolution screenshots, media library management,
+ and lossless metadata editing.

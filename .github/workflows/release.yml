@@ -1,0 +1,225 @@
+name: Release Rayhum (Fedora, Ubuntu, AppImage & Windows)
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. 1.0.0)"
+        required: true
+        default: "1.0.0"
+
+permissions:
+  contents: write
+
+env:
+  LYRICS_PROXY_URL: "https://rayhum-lyrics.telosneural.workers.dev/v2/lyrics"
+
+jobs:
+  build-fedora-rpm:
+    name: Fedora RPM (x86_64)
+    runs-on: ubuntu-24.04
+    container:
+      image: fedora:42
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Fedora build deps + RPM Fusion Free (mpv-devel)
+        run: |
+          dnf install -y \
+            https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-42.noarch.rpm
+          dnf install -y \
+            gcc-c++ cmake ninja-build pkgconf-pkg-config rpm-build rpmdevtools tar gzip \
+            qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtquickcontrols2-devel \
+            kf6-kwindowsystem-devel mpv-devel mesa-libGL-devel \
+            desktop-file-utils appstream
+
+      - name: Build RPM
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          if [ -z "$VER" ] || [ "$VER" = "main" ]; then VER="${{ inputs.version || '1.0.0' }}"; fi
+          rpmdev-setuptree
+          tar --exclude='.git' --exclude='build' --exclude='worker/node_modules' \
+            --transform "s,^,rayhum-${VER}/," \
+            -czf ~/rpmbuild/SOURCES/rayhum-${VER}.tar.gz .
+          sed "s/^Version:.*/Version:        ${VER}/" packaging/fedora/rayhum.spec > ~/rpmbuild/SPECS/rayhum.spec
+          rpmbuild -bb ~/rpmbuild/SPECS/rayhum.spec
+          mkdir -p artifacts
+          cp ~/rpmbuild/RPMS/x86_64/rayhum-*.rpm artifacts/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fedora-rpm
+          path: artifacts/*.rpm
+
+  build-ubuntu-deb:
+    name: Ubuntu DEB (x86_64)
+    runs-on: ubuntu-24.04
+    container:
+      image: ubuntu:25.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Ubuntu build deps
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y \
+            build-essential cmake ninja-build pkg-config debhelper devscripts \
+            qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools libqt6opengl6-dev \
+            libmpv-dev desktop-file-utils appstream
+
+      - name: Build DEB
+        run: |
+          cp -r packaging/debian debian
+          chmod +x debian/rules
+          dpkg-buildpackage -us -uc -b
+          mkdir -p artifacts
+          mv ../rayhum_*.deb artifacts/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ubuntu-deb
+          path: artifacts/*.deb
+
+  build-linux-appimage:
+    name: Universal Linux AppImage (Ubuntu 24.04 LTS+ / Fedora / Arch)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt 6.8 LTS
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.3"
+          host: "linux"
+          target: "desktop"
+          arch: "linux_gcc_64"
+          modules: "qtshadertools"
+
+      - name: Install libmpv & build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config libmpv-dev libgl1-mesa-dev libfuse2 patchelf
+
+      - name: Configure, build & stage AppDir
+        run: |
+          cmake -S . -B build -GNinja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr \
+            -DRAYHUM_LYRICS_PROXY_URL="${LYRICS_PROXY_URL}"
+          cmake --build build -j$(nproc)
+          DESTDIR=$PWD/AppDir cmake --install build
+
+      - name: Bundle AppImage with linuxdeploy
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          if [ -z "$VER" ] || [ "$VER" = "main" ]; then VER="${{ inputs.version || '1.0.0' }}"; fi
+          curl -fSL -o linuxdeploy https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
+          curl -fSL -o linuxdeploy-plugin-qt https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
+          chmod +x linuxdeploy linuxdeploy-plugin-qt
+          export QMAKE="${Qt6_DIR}/bin/qmake6"
+          export QML_SOURCES_PATHS="$PWD/qml"
+          export EXTRA_QT_PLUGINS="sqldrivers"
+          export OUTPUT="Rayhum-${VER}-x86_64.AppImage"
+          ./linuxdeploy --appimage-extract-and-run \
+            --appdir AppDir \
+            --desktop-file AppDir/usr/share/applications/rayhum.desktop \
+            --icon-file AppDir/usr/share/icons/hicolor/256x256/apps/rayhum.png \
+            --plugin qt \
+            --output appimage
+          mkdir -p artifacts
+          mv Rayhum-*.AppImage artifacts/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-appimage
+          path: artifacts/*.AppImage
+
+  build-windows:
+    name: Windows x64 Installer & Portable ZIP
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt 6.8 LTS (MSVC 2022 64-bit)
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.3"
+          host: "windows"
+          target: "desktop"
+          arch: "win64_msvc2022_64"
+          modules: "qtshadertools"
+
+      - name: Download libmpv-dev & FFmpeg essentials
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path C:\deps\mpv, C:\deps\ffmpeg | Out-Null
+          $mpvRel = Invoke-RestMethod "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest"
+          $mpvAsset = $mpvRel.assets | Where-Object { $_.name -match "^mpv-dev-x86_64-[0-9].*\.7z$" } | Select-Object -First 1
+          Invoke-WebRequest -Uri $mpvAsset.browser_download_url -OutFile C:\deps\mpv.7z
+          7z x C:\deps\mpv.7z -oC:\deps\mpv -y | Out-Null
+
+          Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile C:\deps\ffmpeg.zip
+          Expand-Archive C:\deps\ffmpeg.zip -DestinationPath C:\deps\ffmpeg -Force
+
+      - name: Setup MSVC x64 & generate mpv.lib
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure, Build & Package Windows Installer + Portable ZIP
+        shell: cmd
+        run: |
+          lib /def:C:\deps\mpv\mpv.def /out:C:\deps\mpv\mpv.lib /machine:x64
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release ^
+            -DMPV_ROOT=C:\deps\mpv ^
+            -DRAYHUM_LYRICS_PROXY_URL="%LYRICS_PROXY_URL%"
+          cmake --build build --parallel
+          mkdir dist\Rayhum\LICENSES
+          copy build\rayhum.exe dist\Rayhum\
+          copy C:\deps\mpv\libmpv-2.dll dist\Rayhum\
+          for /r C:\deps\ffmpeg %%F in (ffmpeg.exe ffprobe.exe) do copy "%%F" dist\Rayhum\
+          copy LICENSE dist\Rayhum\LICENSES\GPL-3.0.txt
+          copy THIRD_PARTY_NOTICES.md dist\Rayhum\LICENSES\
+          "%Qt6_DIR%\bin\windeployqt6.exe" --release --qmldir qml --no-translations dist\Rayhum\rayhum.exe
+          iscc /DStageDir=..\..\dist\Rayhum packaging\windows\rayhum.iss
+
+      - name: Create Portable ZIP
+        shell: pwsh
+        run: |
+          $ver = "${{ github.ref_name }}".TrimStart("v")
+          if (-not $ver -or $ver -eq "main") { $ver = "${{ inputs.version || '1.0.0' }}" }
+          Compress-Archive -Path dist\Rayhum\* -DestinationPath "dist\Rayhum-$ver-Windows-x64-Portable.zip" -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: |
+            dist/Rayhum-*-Setup-x64.exe
+            dist/Rayhum-*-Windows-x64-Portable.zip
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-fedora-rpm, build-ubuntu-deb, build-linux-appimage, build-windows]
+    runs-on: ubuntu-24.04
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          generate_release_notes: true
+          files: release-assets/*
