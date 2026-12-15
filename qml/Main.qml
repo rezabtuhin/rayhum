@@ -39,6 +39,11 @@ Window {
         property: "nativeBlur"
         value: windowHelper.nativeBlurAvailable
     }
+    Binding {
+        target: Theme
+        property: "activeWindowRadius"
+        value: appWindow.winRadius
+    }
 
     Connections {
         target: Theme
@@ -106,6 +111,7 @@ Window {
         Theme.isDark = appSettings.darkTheme
         Theme.customAccent = appSettings.accentColor
         Theme.nativeBlur = windowHelper.nativeBlurAvailable
+        Theme.activeWindowRadius = appWindow.winRadius
         if (appSettings.windowMaximized) {
             windowHelper.toggleMaximize(appWindow)
         }
@@ -760,12 +766,13 @@ Window {
         readonly property real miniH: 72
         readonly property bool useFullCanvas: appWindow.theaterMode || appWindow.theaterAnimating
 
-        // Clip live video preview to exact concentric radius: 12 while docked in MiniPlayer; zero overhead in Theater
-        layer.enabled: showingVideo && !useFullCanvas
+        // Clip live video preview to concentric radius: 12 while docked in MiniPlayer,
+        // or strictly inside rounded window corners when in windowed Theater (zero overhead in Maximized/Fullscreen)
+        layer.enabled: showingVideo && (!useFullCanvas || appWindow.winRadius > 0)
         layer.smooth: true
         layer.effect: MultiEffect {
             maskEnabled: true
-            maskSource: miniVideoMask
+            maskSource: mpvVideo.useFullCanvas ? windowCornerMask : miniVideoMask
             maskThresholdMin: 0.5
             maskSpreadAtMin: 1.0
         }
@@ -860,6 +867,16 @@ Window {
             : appWindow.theaterProgress
         targetWindow: appWindow
         audioRightPane: appWindow.audioRightPane
+
+        // Clip Audio Theater ambient canvas & Video Theater top/bottom scrims strictly inside rounded window corners
+        layer.enabled: visible && appWindow.winRadius > 0
+        layer.smooth: true
+        layer.effect: MultiEffect {
+            maskEnabled: true
+            maskSource: windowCornerMask
+            maskThresholdMin: 0.5
+            maskSpreadAtMin: 1.0
+        }
 
         onBackToLibrary: appWindow.leaveTheater()
         onToggleFullscreen: appWindow.toggleFullscreenMode()

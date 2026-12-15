@@ -44,6 +44,7 @@ Popup {
     }
 
     Overlay.modal: Rectangle {
+        radius: Theme.activeWindowRadius
         color: Theme.dialogBackdrop
         HoverHandler {
             blocking: true

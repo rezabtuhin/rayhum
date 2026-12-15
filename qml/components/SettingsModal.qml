@@ -181,6 +181,7 @@ Item {
     // Dimmed translucent backdrop (strictly blocks underlying hover, clicks & scroll; left-click outside closes modal)
     Rectangle {
         anchors.fill: parent
+        radius: Theme.activeWindowRadius
         color: Theme.dialogBackdrop
         opacity: root.openProgress
 

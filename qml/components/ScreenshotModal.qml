@@ -99,6 +99,7 @@ Item {
     // Strict full-window backdrop blocker (blocks hover, clicks, right-clicks, wheel to background)
     Rectangle {
         anchors.fill: parent
+        radius: Theme.activeWindowRadius
         color: Theme.isDark ? "#A806070A" : "#6610141C"
         opacity: root.openProgress
 

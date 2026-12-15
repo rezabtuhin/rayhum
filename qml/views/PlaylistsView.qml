@@ -385,7 +385,7 @@ SmoothScrollView {
                                 Layout.fillWidth: true
                             }
                             Text {
-                                visible: (modelData.artist && modelData.artist.length > 0) || (modelData.album && modelData.album.length > 0)
+                                visible: Boolean((modelData.artist && modelData.artist.length > 0) || (modelData.album && modelData.album.length > 0))
                                 text: {
                                     var parts = []
                                     if (modelData.artist && modelData.artist.length > 0) parts.push(modelData.artist)

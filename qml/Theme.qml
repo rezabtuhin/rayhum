@@ -6,6 +6,7 @@ QtObject {
     property bool isDark: true
     property string customAccent: ""
     property bool nativeBlur: true
+    property int activeWindowRadius: 0
 
     // =========================================================================
     // GLASSMORPHIC WINDOW SURFACES (Matched to Smoked Obsidian & Milky Frost)
@@ -103,11 +104,11 @@ QtObject {
     readonly property string fontBody: "Inter"
     readonly property string fontMono: "Inter"
 
-    // Radii Hierarchy (macOS concentric geometry)
-    readonly property int radiusWindow: 16
-    readonly property int radiusSidebar: 16
-    readonly property int radiusHero: 16
-    readonly property int radiusCard: 12
+    // Radii Hierarchy (crisp modern concentric geometry)
+    readonly property int radiusWindow: 10
+    readonly property int radiusSidebar: 10
+    readonly property int radiusHero: 14
+    readonly property int radiusCard: 10
     readonly property int radiusControl: 10
     readonly property int radiusTrack: 4
 

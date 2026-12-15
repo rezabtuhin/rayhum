@@ -285,6 +285,7 @@ Item {
     // Strict modal backdrop (blocks hover, scroll, and click behind modal)
     Rectangle {
         anchors.fill: parent
+        radius: Theme.activeWindowRadius
         color: Theme.dialogBackdrop
         opacity: root.openProgress
 

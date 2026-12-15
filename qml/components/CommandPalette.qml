@@ -350,6 +350,7 @@ Item {
     // Click-outside dismissal scrim (blocks hover, clicks & wheel scroll from reaching the app underneath)
     Rectangle {
         anchors.fill: parent
+        radius: Theme.activeWindowRadius
         color: Theme.isDark ? "#40000000" : "#1C0F172A"
         opacity: root.openProgress
 
@@ -687,7 +688,7 @@ Item {
                                     }
 
                                     Item {
-                                        visible: !rowWrap.isSep && rowWrap.item.thumbUrl && rowWrap.item.thumbUrl.length > 0
+                                        visible: !rowWrap.isSep && Boolean(rowWrap.item.thumbUrl && rowWrap.item.thumbUrl.length > 0)
                                             && rowThumb.status === Image.Ready
                                         anchors.fill: parent
                                         layer.enabled: true
@@ -741,7 +742,7 @@ Item {
 
                                 // Muted inline subtitle right beside title (exact VS Code compact style)
                                 Text {
-                                    visible: rowWrap.item.subtitle && rowWrap.item.subtitle.length > 0
+                                    visible: Boolean(rowWrap.item.subtitle && rowWrap.item.subtitle.length > 0)
                                     text: rowWrap.item.subtitle || ""
                                     color: rowWrap.isSel ? Qt.rgba(Theme.onAccent.r, Theme.onAccent.g, Theme.onAccent.b, 0.78) : Theme.muted
                                     font.family: Theme.fontBody
@@ -751,13 +752,13 @@ Item {
                                 }
 
                                 Item {
-                                    visible: !(rowWrap.item.subtitle && rowWrap.item.subtitle.length > 0)
+                                    visible: !Boolean(rowWrap.item.subtitle && rowWrap.item.subtitle.length > 0)
                                     Layout.fillWidth: true
                                 }
 
                                 // Duration (subtle monospace)
                                 Text {
-                                    visible: rowWrap.item.durationText && rowWrap.item.durationText.length > 0
+                                    visible: Boolean(rowWrap.item.durationText && rowWrap.item.durationText.length > 0)
                                     text: rowWrap.item.durationText || ""
                                     color: rowWrap.isSel ? Qt.rgba(Theme.onAccent.r, Theme.onAccent.g, Theme.onAccent.b, 0.80) : Theme.subtle
                                     font.family: Theme.fontMono
@@ -766,7 +767,7 @@ Item {
 
                                 // Category / "recently played" tag
                                 Text {
-                                    visible: rowWrap.item.badge && rowWrap.item.badge.length > 0
+                                    visible: Boolean(rowWrap.item.badge && rowWrap.item.badge.length > 0)
                                     text: rowWrap.item.badge || ""
                                     color: rowWrap.isSel ? Qt.rgba(Theme.onAccent.r, Theme.onAccent.g, Theme.onAccent.b, 0.82) : Theme.subtle
                                     font.family: Theme.fontBody
@@ -806,7 +807,7 @@ Item {
 
                                 // VS Code-style keyboard shortcut keycaps (e.g. [Ctrl] + [O])
                                 Row {
-                                    visible: rowWrap.item.keys && rowWrap.item.keys.length > 0
+                                    visible: Boolean(rowWrap.item.keys && rowWrap.item.keys.length > 0)
                                     spacing: 3
                                     Repeater {
                                         model: rowWrap.item.keys || []

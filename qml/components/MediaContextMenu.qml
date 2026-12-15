@@ -739,6 +739,7 @@ Item {
 
         Rectangle {
             anchors.fill: parent
+            radius: Theme.activeWindowRadius
             color: Theme.dialogBackdrop
 
             HoverHandler {
@@ -873,6 +874,7 @@ Item {
 
         Rectangle {
             anchors.fill: parent
+            radius: Theme.activeWindowRadius
             color: Theme.dialogBackdrop
 
             HoverHandler {

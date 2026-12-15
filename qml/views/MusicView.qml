@@ -918,7 +918,7 @@ SmoothScrollView {
                                                 elide: Text.ElideRight
                                             }
                                             Text {
-                                                visible: modelData.album && modelData.album.length > 0
+                                                visible: Boolean(modelData.album && modelData.album.length > 0)
                                                 width: parent.width
                                                 text: modelData.album || ""
                                                 color: Theme.muted
