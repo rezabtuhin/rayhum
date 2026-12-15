@@ -15,13 +15,17 @@
 
 #include <mpv/client.h>
 #include <mpv/render.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 namespace {
 // 320x180 RGBX8888 => stride = 1280 bytes (exact multiple of 64 bytes for fast SIMD in libmpv SW renderer)
 constexpr int kPreviewW = 320;
 constexpr int kPreviewH = 180;
-constexpr int kMaxCachedFrames = 240;
-constexpr int kPrewarmCount = 36;
+constexpr int kMaxCachedFrames = 32;       // ~7 MiB max frame cache
+constexpr qint64 kIdleUnloadMs = 5000;     // Fully destroy preview libmpv 5s after leaving seekbar
+constexpr unsigned long kHoverCoalesceMs = 35; // Coalesce rapid mouse sweeps so stale frames aren't decoded
 
 QString normalizeLocalVideoPath(const QString &raw)
 {
@@ -50,55 +54,81 @@ public:
 protected:
     void run() override
     {
-        mpv_handle *mpv = mpv_create();
-        if (!mpv) return;
-
-        // Ultra-fast software thumbnail extraction configuration (inspired by thumbfast):
-        // zero GPU/CUDA probing, zero audio, zero subtitles, fast keyframe seeking & bilinear scaling.
-        mpv_set_option_string(mpv, "vo", "libmpv");
-        mpv_set_option_string(mpv, "ao", "null");
-        mpv_set_option_string(mpv, "audio", "no");
-        mpv_set_option_string(mpv, "aid", "no");
-        mpv_set_option_string(mpv, "sid", "no");
-        mpv_set_option_string(mpv, "mute", "yes");
-        mpv_set_option_string(mpv, "hwdec", "no");
-        mpv_set_option_string(mpv, "pause", "yes");
-        mpv_set_option_string(mpv, "idle", "yes");
-        mpv_set_option_string(mpv, "keep-open", "yes");
-        mpv_set_option_string(mpv, "hr-seek", "no");
-        mpv_set_option_string(mpv, "vd-lavc-fast", "yes");
-        mpv_set_option_string(mpv, "vd-lavc-skiploopfilter", "all");
-        mpv_set_option_string(mpv, "vd-lavc-threads", "2");
-        mpv_set_option_string(mpv, "sws-scaler", "fast-bilinear");
-        mpv_set_option_string(mpv, "sws-fast", "yes");
-        mpv_set_option_string(mpv, "sws-allow-zimg", "no");
-        mpv_set_option_string(mpv, "demuxer-readahead-secs", "0");
-        mpv_set_option_string(mpv, "cache", "no");
-        mpv_set_option_string(mpv, "ytdl", "no");
-        mpv_set_option_string(mpv, "config", "no");
-        mpv_set_option_string(mpv, "load-scripts", "no");
-        mpv_set_option_string(mpv, "osd-level", "0");
-        mpv_set_option_string(mpv, "input-default-bindings", "no");
-        mpv_set_option_string(mpv, "input-vo-keyboard", "no");
-        mpv_set_option_string(mpv, "terminal", "no");
-        mpv_set_option_string(mpv, "msg-level", "all=no");
-        mpv_set_option_string(mpv, "background-color", "#090A0D");
-        mpv_set_option_string(mpv, "keepaspect", "yes");
-
-        if (mpv_initialize(mpv) < 0) {
-            mpv_terminate_destroy(mpv);
-            return;
-        }
-
+        mpv_handle *mpv = nullptr;
         mpv_render_context *rctx = nullptr;
-        mpv_render_param initParams[] = {
-            {MPV_RENDER_PARAM_API_TYPE, const_cast<char *>(MPV_RENDER_API_TYPE_SW)},
-            {MPV_RENDER_PARAM_INVALID, nullptr}
+
+        auto destroyPreviewMpv = [&]() {
+            if (rctx) {
+                mpv_render_context_free(rctx);
+                rctx = nullptr;
+            }
+            if (mpv) {
+                mpv_terminate_destroy(mpv);
+                mpv = nullptr;
+#ifdef __GLIBC__
+                malloc_trim(0);
+#endif
+            }
         };
-        if (mpv_render_context_create(&rctx, mpv, initParams) < 0 || !rctx) {
-            mpv_terminate_destroy(mpv);
-            return;
-        }
+
+        auto ensurePreviewMpv = [&]() -> bool {
+            if (mpv && rctx) return true;
+            destroyPreviewMpv();
+
+            mpv = mpv_create();
+            if (!mpv) return false;
+
+            // Ultra-lightweight keyframe-only software thumbnail extractor:
+            // single-thread + skip non-keyframes + no demuxer thread -> minimal RAM & CPU on 4K HEVC!
+            mpv_set_option_string(mpv, "vo", "libmpv");
+            mpv_set_option_string(mpv, "ao", "null");
+            mpv_set_option_string(mpv, "audio", "no");
+            mpv_set_option_string(mpv, "aid", "no");
+            mpv_set_option_string(mpv, "sid", "no");
+            mpv_set_option_string(mpv, "mute", "yes");
+            mpv_set_option_string(mpv, "hwdec", "no");
+            mpv_set_option_string(mpv, "pause", "yes");
+            mpv_set_option_string(mpv, "idle", "yes");
+            mpv_set_option_string(mpv, "keep-open", "yes");
+            mpv_set_option_string(mpv, "hr-seek", "no");
+            mpv_set_option_string(mpv, "vd-lavc-fast", "yes");
+            mpv_set_option_string(mpv, "vd-lavc-skiploopfilter", "all");
+            mpv_set_option_string(mpv, "vd-lavc-skipframe", "nonkey");
+            mpv_set_option_string(mpv, "vd-lavc-threads", "1");
+            mpv_set_option_string(mpv, "sws-scaler", "fast-bilinear");
+            mpv_set_option_string(mpv, "sws-fast", "yes");
+            mpv_set_option_string(mpv, "sws-allow-zimg", "no");
+            mpv_set_option_string(mpv, "demuxer-thread", "no");
+            mpv_set_option_string(mpv, "demuxer-readahead-secs", "0");
+            mpv_set_option_string(mpv, "demuxer-max-bytes", "2MiB");
+            mpv_set_option_string(mpv, "demuxer-max-back-bytes", "512KiB");
+            mpv_set_option_string(mpv, "cache", "no");
+            mpv_set_option_string(mpv, "ytdl", "no");
+            mpv_set_option_string(mpv, "config", "no");
+            mpv_set_option_string(mpv, "load-scripts", "no");
+            mpv_set_option_string(mpv, "osd-level", "0");
+            mpv_set_option_string(mpv, "input-default-bindings", "no");
+            mpv_set_option_string(mpv, "input-vo-keyboard", "no");
+            mpv_set_option_string(mpv, "terminal", "no");
+            mpv_set_option_string(mpv, "msg-level", "all=no");
+            mpv_set_option_string(mpv, "background-color", "#090A0D");
+            mpv_set_option_string(mpv, "keepaspect", "yes");
+
+            if (mpv_initialize(mpv) < 0) {
+                destroyPreviewMpv();
+                return false;
+            }
+
+            mpv_render_param initParams[] = {
+                {MPV_RENDER_PARAM_API_TYPE, const_cast<char *>(MPV_RENDER_API_TYPE_SW)},
+                {MPV_RENDER_PARAM_INVALID, nullptr}
+            };
+            if (mpv_render_context_create(&rctx, mpv, initParams) < 0 || !rctx) {
+                destroyPreviewMpv();
+                return false;
+            }
+            return true;
+        };
 
         // Precompute anti-aliased rounded-corner alpha LUT matching PlayerHud's 224x126 @ radius 7px
         // (scaled to 320x180 => r = 10.0px). Baking rounded alpha directly into premultiplied RGBA
@@ -187,7 +217,7 @@ protected:
         };
 
         auto waitForSeekFrame = [&](uint64_t expectedSourceGen,
-                                    bool isLiveHover, int timeoutMs) -> bool {
+                                    int expectedSec, int timeoutMs) -> bool {
             QElapsedTimer timer;
             timer.start();
             bool seenSeek = false;
@@ -197,14 +227,9 @@ protected:
             while (timer.elapsed() < timeoutMs) {
                 {
                     QMutexLocker lock(&m_owner->m_mutex);
-                    if (m_owner->m_quit || m_owner->m_sourceGen != expectedSourceGen) {
-                        return false;
-                    }
-                    if (isLiveHover && !m_owner->m_reqActive) {
-                        return false;
-                    }
-                    if (!isLiveHover && m_owner->m_reqActive) {
-                        // Pre-warming yields immediately to live user hover!
+                    if (m_owner->m_quit || m_owner->m_sourceGen != expectedSourceGen
+                        || !m_owner->m_reqActive || m_owner->m_reqSec != expectedSec) {
+                        // Immediately abort stale seek when cursor already moved to a newer timestamp!
                         return false;
                     }
                 }
@@ -224,14 +249,11 @@ protected:
                     if (seenRestart) {
                         return true;
                     }
-                    // Consume frame into cur_frame immediately so vo_libmpv::flip_page never stalls 200ms!
-                    // Note: vo_libmpv stores next_frame into cur_frame even with SKIP_RENDERING=1.
                     skipPendingFrame();
                     if (seenSeek) {
                         consumedAfterSeek = true;
                     }
                 } else if (seenRestart && (consumedAfterSeek || (timer.elapsed() - restartElapsed) >= 60)) {
-                    // Frame already moved into cur_frame (or same-keyframe seek finished)
                     return true;
                 }
             }
@@ -240,93 +262,122 @@ protected:
 
         QString loadedSource;
         uint64_t loadedSourceGen = 0;
-        bool fileReady = false;
-        QVector<int> prewarmQueue;
-        int prewarmPos = 0;
-        QElapsedTimer loadTimer;
-        int lastRenderedSec = -1;
+        bool fileOpen = false;
+        int lastAttemptedSec = -1;
+        QElapsedTimer idleTimer;
+        idleTimer.start();
 
         while (true) {
             QString reqSource;
-            double reqDuration = 0.0;
             int reqSec = -1;
             bool reqActive = false;
             uint64_t sourceGen = 0;
             bool alreadyCached = false;
+            bool shouldIdleUnload = false;
 
             {
                 QMutexLocker lock(&m_owner->m_mutex);
                 while (true) {
                     if (m_owner->m_quit) {
-                        mpv_render_context_free(rctx);
-                        mpv_terminate_destroy(mpv);
+                        destroyPreviewMpv();
                         return;
                     }
 
-                    const bool needLoad = (m_owner->m_sourceGen != loadedSourceGen);
-                    const bool needHoverSeek = !needLoad && fileReady && m_owner->m_reqActive
-                        && m_owner->m_reqSec >= 0 && !m_owner->m_cache.contains(m_owner->m_reqSec);
-                    const bool canPrewarm = !needLoad && fileReady && !m_owner->m_reqActive
-                        && prewarmPos < prewarmQueue.size();
+                    const bool sourceChanged = (m_owner->m_sourceGen != loadedSourceGen);
+                    const bool needUnloadForChange = (fileOpen || mpv != nullptr) && sourceChanged;
+                    const bool needDecodeSec = m_owner->m_reqSec >= 0
+                        && m_owner->m_reqSec != lastAttemptedSec
+                        && !m_owner->m_cache.contains(m_owner->m_reqSec);
+                    const bool wantHoverWork = m_owner->m_reqActive
+                        && !m_owner->m_reqSource.isEmpty()
+                        && (!fileOpen || sourceChanged || needDecodeSec);
 
-                    if (needLoad || needHoverSeek) {
+                    if (needUnloadForChange || wantHoverWork) {
                         break;
                     }
 
-                    if (canPrewarm) {
-                        const qint64 sinceLoad = loadTimer.elapsed();
-                        if (sinceLoad >= 650) {
+                    // Completely destroy preview libmpv + FFmpeg decoder 5s after leaving seekbar
+                    if ((fileOpen || mpv != nullptr) && !m_owner->m_reqActive) {
+                        const qint64 idleMs = idleTimer.elapsed();
+                        if (idleMs >= kIdleUnloadMs) {
+                            shouldIdleUnload = true;
                             break;
                         }
-                        m_owner->m_cv.wait(&m_owner->m_mutex, static_cast<unsigned long>(650 - sinceLoad));
+                        m_owner->m_cv.wait(&m_owner->m_mutex,
+                                           static_cast<unsigned long>(kIdleUnloadMs - idleMs));
                         continue;
                     }
 
                     m_owner->m_cv.wait(&m_owner->m_mutex);
                 }
 
+                // Coalesce rapid cursor sweeps across the seekbar so we only decode where the cursor settles
+                if (m_owner->m_reqActive && fileOpen && m_owner->m_sourceGen == loadedSourceGen) {
+                    const int seenSec = m_owner->m_reqSec;
+                    m_owner->m_cv.wait(&m_owner->m_mutex, kHoverCoalesceMs);
+                    if (m_owner->m_quit) {
+                        destroyPreviewMpv();
+                        return;
+                    }
+                    if (m_owner->m_reqSec != seenSec) {
+                        // Cursor kept moving; loop around cleanly with latest position
+                        continue;
+                    }
+                }
+
                 reqSource = m_owner->m_reqSource;
-                reqDuration = m_owner->m_reqDuration;
                 reqSec = m_owner->m_reqSec;
                 reqActive = m_owner->m_reqActive;
                 sourceGen = m_owner->m_sourceGen;
                 alreadyCached = (reqSec >= 0 && m_owner->m_cache.contains(reqSec));
             }
 
-            // 1. Handle source change (open new video or unload on audio/stop)
-            if (sourceGen != loadedSourceGen) {
+            // 1. Completely destroy preview libmpv on 5s idle timeout or source change while inactive
+            if (shouldIdleUnload || ((fileOpen || mpv != nullptr) && sourceGen != loadedSourceGen && !reqActive)) {
+                destroyPreviewMpv();
+                fileOpen = false;
+                lastAttemptedSec = -1;
+                if (sourceGen != loadedSourceGen) {
+                    loadedSourceGen = sourceGen;
+                    loadedSource.clear();
+                }
+                continue;
+            }
+
+            // 2. Lazy open only on active seekbar hover (zero CPU/disk/RAM impact during normal playback!)
+            if (reqActive && (!fileOpen || sourceGen != loadedSourceGen)) {
                 loadedSourceGen = sourceGen;
                 loadedSource = reqSource;
-                fileReady = false;
-                prewarmQueue.clear();
-                prewarmPos = 0;
-                lastRenderedSec = -1;
-
-                drainEvents();
+                fileOpen = false;
+                lastAttemptedSec = -1;
 
                 if (loadedSource.isEmpty() || !QFileInfo::exists(loadedSource)) {
-                    const char *stopCmd[] = {"stop", nullptr};
-                    mpv_command(mpv, stopCmd);
+                    destroyPreviewMpv();
                     continue;
                 }
+
+                if (!ensurePreviewMpv()) {
+                    continue;
+                }
+                drainEvents();
 
                 const QByteArray pathUtf8 = loadedSource.toUtf8();
                 const char *loadCmd[] = {"loadfile", pathUtf8.constData(), "replace", nullptr};
                 if (mpv_command(mpv, loadCmd) < 0) {
+                    destroyPreviewMpv();
                     continue;
                 }
 
-                // Wait for initial file load + CONSUME the first frame so vo_libmpv never stalls seeks!
                 QElapsedTimer openTimer;
                 openTimer.start();
                 bool loadedOk = false;
                 bool seenRestart = false;
                 qint64 restartElapsed = -1;
-                bool capturedInitial = false;
-                while (openTimer.elapsed() < 5000) {
+                bool consumedFirst = false;
+                while (openTimer.elapsed() < 4000) {
                     {
                         QMutexLocker lock(&m_owner->m_mutex);
-                        if (m_owner->m_quit || m_owner->m_sourceGen != loadedSourceGen) {
+                        if (m_owner->m_quit || m_owner->m_sourceGen != loadedSourceGen || !m_owner->m_reqActive) {
                             loadedOk = false;
                             break;
                         }
@@ -345,106 +396,53 @@ protected:
                         }
                     }
                     if (mpv_render_context_update(rctx) & MPV_RENDER_UPDATE_FRAME) {
-                        const QImage initialFrame = renderCurrentFrame();
-                        if (!initialFrame.isNull() && !capturedInitial) {
-                            capturedInitial = true;
-                            m_owner->deliverRenderedFrame(loadedSourceGen, 0, initialFrame, true);
-                        }
+                        skipPendingFrame();
+                        consumedFirst = true;
                     }
-                    if (seenRestart && (capturedInitial || (openTimer.elapsed() - restartElapsed) >= 80)) {
+                    if (seenRestart && (consumedFirst || (openTimer.elapsed() - restartElapsed) >= 60)) {
                         break;
                     }
                 }
 
                 if (!loadedOk) {
+                    destroyPreviewMpv();
                     continue;
                 }
 
-                // Query exact duration from mpv if QML didn't know it yet
-                double mpvDur = reqDuration;
-                if (mpvDur <= 0.0) {
-                    mpv_get_property(mpv, "duration", MPV_FORMAT_DOUBLE, &mpvDur);
-                }
-
-                fileReady = true;
-                loadTimer.restart();
-
-                // Build smart evenly-spaced background storyboard schedule (center-out / coarse-to-fine order
-                // so even after 150ms of pre-warming the whole timeline has anchor coverage!)
-                if (mpvDur > 3.0) {
-                    const int count = qBound(8, static_cast<int>(mpvDur / 4.0), kPrewarmCount);
-                    QVector<int> linear;
-                    linear.reserve(count);
-                    for (int i = 0; i < count; ++i) {
-                        const double frac = 0.02 + 0.95 * (static_cast<double>(i) / qMax(1, count - 1));
-                        const int qSec = m_owner->quantizeSecond(frac * mpvDur, mpvDur);
-                        if (linear.isEmpty() || linear.last() != qSec) {
-                            linear.append(qSec);
-                        }
+                fileOpen = true;
+                idleTimer.restart();
+                {
+                    QMutexLocker lock(&m_owner->m_mutex);
+                    if (m_owner->m_quit || m_owner->m_sourceGen != loadedSourceGen || !m_owner->m_reqActive) {
+                        continue;
                     }
-                    // Order coarse-to-fine (stride 4, then stride 2, then fill gaps) for instant full-bar coverage
-                    QVector<bool> used(linear.size(), false);
-                    for (int stride : {4, 2, 1}) {
-                        for (int i = 0; i < linear.size(); i += stride) {
-                            if (!used[i]) {
-                                used[i] = true;
-                                prewarmQueue.append(linear[i]);
-                            }
-                        }
-                    }
+                    reqSec = m_owner->m_reqSec;
+                    alreadyCached = (reqSec >= 0 && m_owner->m_cache.contains(reqSec));
                 }
-                continue;
             }
 
-            // 2. High-priority live user hover seek
-            if (fileReady && reqActive && reqSec >= 0 && !alreadyCached) {
+            // 3. On-demand single-keyframe hover seek (aborts immediately if cursor moved!)
+            if (fileOpen && mpv && rctx && reqActive && reqSec >= 0 && !alreadyCached && reqSec != lastAttemptedSec) {
+                lastAttemptedSec = reqSec;
                 drainEvents();
                 const QByteArray secStr = QByteArray::number(reqSec);
                 const char *seekCmd[] = {"seek", secStr.constData(), "absolute+keyframes", nullptr};
                 if (mpv_command(mpv, seekCmd) >= 0) {
-                    if (waitForSeekFrame(loadedSourceGen, true, 1200)) {
+                    if (waitForSeekFrame(loadedSourceGen, reqSec, 1200)) {
                         const QImage frame = renderCurrentFrame();
                         if (!frame.isNull()) {
-                            lastRenderedSec = reqSec;
                             m_owner->deliverRenderedFrame(loadedSourceGen, reqSec, frame, false);
                         }
+                    } else {
+                        // Aborted because cursor moved to a newer timestamp; allow re-decoding if user returns here
+                        lastAttemptedSec = -1;
                     }
                 }
-                continue;
-            }
-
-            // 3. Silent low-priority background storyboard pre-warming (yields immediately to hover)
-            if (fileReady && !reqActive && prewarmPos < prewarmQueue.size()) {
-                const int targetSec = prewarmQueue[prewarmPos++];
-                bool skip = false;
-                {
-                    QMutexLocker lock(&m_owner->m_mutex);
-                    skip = m_owner->m_quit || m_owner->m_sourceGen != loadedSourceGen
-                        || m_owner->m_reqActive || m_owner->m_cache.contains(targetSec);
-                }
-                if (skip) continue;
-
-                drainEvents();
-                const QByteArray secStr = QByteArray::number(targetSec);
-                const char *seekCmd[] = {"seek", secStr.constData(), "absolute+keyframes", nullptr};
-                if (mpv_command(mpv, seekCmd) >= 0) {
-                    if (waitForSeekFrame(loadedSourceGen, false, 1200)) {
-                        const QImage frame = renderCurrentFrame();
-                        if (!frame.isNull()) {
-                            m_owner->deliverRenderedFrame(loadedSourceGen, targetSec, frame, true);
-                        }
-                    }
-                }
-                // Gentle 12ms breath between pre-warm frames so CPU stays completely invisible to main playback
-                QMutexLocker lock(&m_owner->m_mutex);
-                if (!m_owner->m_quit && !m_owner->m_reqActive && m_owner->m_sourceGen == loadedSourceGen) {
-                    m_owner->m_cv.wait(&m_owner->m_mutex, 12);
-                }
+                idleTimer.restart();
             }
         }
 
-        mpv_render_context_free(rctx);
-        mpv_terminate_destroy(mpv);
+        destroyPreviewMpv();
     }
 
 private:
@@ -516,10 +514,11 @@ void SeekPreviewItem::setSource(const QString &source)
     if (hadFrame) emit hasFrameChanged();
     update();
 
-    if (!clean.isEmpty()) {
-        ensureWorkerStarted();
+    // Do NOT eagerly spin up a second libmpv decoder on video load;
+    // only notify an already-running worker to unload the old video.
+    if (m_worker) {
+        m_cv.wakeAll();
     }
-    m_cv.wakeAll();
 }
 
 void SeekPreviewItem::setDuration(double duration)
@@ -607,7 +606,7 @@ void SeekPreviewItem::setTargetTime(double seconds)
 
     if (becameReady) emit hasFrameChanged();
     if (displayChanged) update();
-    if (needsRender) {
+    if (needsRender && m_active) {
         ensureWorkerStarted();
         m_cv.wakeAll();
     }

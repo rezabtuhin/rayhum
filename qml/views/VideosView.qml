@@ -9,6 +9,7 @@ SmoothScrollView {
     contentWidth: width
     contentHeight: mainCol.implicitHeight + 48
 
+    property bool isActiveView: true
     property string subTab: appSettings.videosTab // "folders" | "all" (persisted)
     property int slideDir: 1
     property string openedFolderPath: ""
@@ -445,7 +446,7 @@ SmoothScrollView {
                 spacing: 16
 
                 Repeater {
-                    model: mediaLib.videoFolders
+                    model: (root.isActiveView && root.subTab === "folders" && root.openedFolderPath.length === 0) ? mediaLib.videoFolders : []
                     delegate: MediaCard {
                         readonly property int cols: Math.max(2, Math.floor((mainCol.width + 16) / 256))
                         readonly property bool isThisFolderLoaded: root.isFolderQueueLoaded(modelData.dirPath, modelData.count)
@@ -483,7 +484,7 @@ SmoothScrollView {
                     spacing: 16
 
                     Repeater {
-                        model: root.viewMode === "grid" ? root.activeVideos : []
+                        model: (root.isActiveView && root.showingVideoList && root.viewMode === "grid") ? root.activeVideos : []
                         delegate: MediaCard {
                             readonly property int cols: Math.max(2, Math.floor((mainCol.width + 16) / 256))
                             width: Math.floor((mainCol.width - (cols - 1) * 16) / cols)
@@ -520,7 +521,7 @@ SmoothScrollView {
                         spacing: 3
 
                         Repeater {
-                            model: root.viewMode === "list" ? root.activeVideos : []
+                            model: (root.isActiveView && root.showingVideoList && root.viewMode === "list") ? root.activeVideos : []
                             delegate: Rectangle {
                                 id: vListRow
                                 readonly property bool isCurrent: mpv.currentPath === modelData.path
@@ -570,6 +571,8 @@ SmoothScrollView {
                                                 id: vlImg
                                                 anchors.fill: parent
                                                 source: modelData.thumbUrl
+                                                sourceSize.width: 224
+                                                sourceSize.height: 124
                                                 fillMode: Image.PreserveAspectCrop
                                                 asynchronous: true
                                                 cache: true
@@ -743,7 +746,7 @@ SmoothScrollView {
                         spacing: 1
 
                         Repeater {
-                            model: root.viewMode === "compact" ? root.activeVideos : []
+                            model: (root.isActiveView && root.showingVideoList && root.viewMode === "compact") ? root.activeVideos : []
                             delegate: Rectangle {
                                 id: vCompRow
                                 readonly property bool isCurrent: mpv.currentPath === modelData.path
@@ -932,7 +935,7 @@ SmoothScrollView {
                             spacing: 2
 
                             Repeater {
-                                model: root.viewMode === "details" ? root.activeVideos : []
+                                model: (root.isActiveView && root.showingVideoList && root.viewMode === "details") ? root.activeVideos : []
                                 delegate: Rectangle {
                                     id: vDetRow
                                     readonly property bool isCurrent: mpv.currentPath === modelData.path

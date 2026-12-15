@@ -55,7 +55,16 @@ Window {
         syncWindowBlur()
         if (!theaterMode) {
             mediaLib.refreshLibraryModelsIfDirty()
+        } else {
+            memoryTrimTimer.restart()
         }
+    }
+
+    Timer {
+        id: memoryTrimTimer
+        interval: 900
+        repeat: false
+        onTriggered: windowHelper.trimMemory()
     }
 
     property int lastNormalWidth: appSettings.windowWidth
@@ -458,7 +467,7 @@ Window {
         color: "#FFFFFF"
         antialiasing: true
         visible: false
-        layer.enabled: true
+        layer.enabled: appWindow.winRadius > 0 && (glassBackdrop.visible || (playerHud.visible && playerHud.hasEdgeVisuals))
         layer.smooth: true
     }
 
@@ -467,7 +476,7 @@ Window {
         anchors.fill: parent
         z: 0
         visible: appWindow.theaterProgress < 0.999
-        layer.enabled: appWindow.winRadius > 0
+        layer.enabled: visible && appWindow.winRadius > 0
         layer.smooth: true
         layer.effect: MultiEffect {
             maskEnabled: true
@@ -629,6 +638,7 @@ Window {
 
                     HomeView {
                         isActiveView: appWindow.currentSection === "home" && !appWindow.theaterMode
+                        keepLoaded: appWindow.currentSection === "home" && appWindow.theaterProgress < 0.999
                         onPlayMedia: (p, pos) => appWindow.playMediaFile(p, pos, true)
                         onEnqueueMedia: (p) => mpv.openFile(p, true, 0)
                         onEnterTheaterRequested: appWindow.enterTheater()
@@ -640,6 +650,7 @@ Window {
 
                     VideosView {
                         id: videosView
+                        isActiveView: appWindow.currentSection === "videos"
                         onPlayMedia: (p, pos) => appWindow.playMediaFile(p, pos, true)
                         onPlayTracks: (paths, idx) => appWindow.playTrackList(paths, idx, true)
                         onShuffleTracks: (paths) => {
@@ -659,6 +670,7 @@ Window {
 
                     MusicView {
                         id: musicView
+                        isActiveView: appWindow.currentSection === "music"
                         onPlayTracks: (paths, idx) => appWindow.playTrackList(paths, idx, false)
                         onShuffleTracks: (paths) => {
                             if (paths && paths.length > 0) {
@@ -696,6 +708,7 @@ Window {
                     }
 
                     PlaylistsView {
+                        isActiveView: appWindow.currentSection === "playlists"
                         onPlayTracks: (paths, idx) => appWindow.playTrackList(paths, idx, true)
                         onImportPlaylistRequested: appWindow.openImportM3uPicker()
                         onAddFilesToPlaylistRequested: (plId) => appWindow.openAddToPlaylistPicker(plId)
@@ -735,19 +748,6 @@ Window {
         z: 10
     }
 
-    // Concentric rounded alpha mask for live video preview while docked inside MiniPlayer (outer 24 - 12 padding = 12)
-    Rectangle {
-        id: miniVideoMask
-        width: mpvVideo.miniW
-        height: mpvVideo.miniH
-        radius: 12
-        color: "#FFFFFF"
-        antialiasing: true
-        visible: false
-        layer.enabled: true
-        layer.smooth: true
-    }
-
     MpvVideoItem {
         id: mpvVideo
         controller: mpv
@@ -766,16 +766,8 @@ Window {
         readonly property real miniH: 72
         readonly property bool useFullCanvas: appWindow.theaterMode || appWindow.theaterAnimating
 
-        // Clip live video preview to concentric radius: 12 while docked in MiniPlayer,
-        // or strictly inside rounded window corners when in windowed Theater (zero overhead in Maximized/Fullscreen)
-        layer.enabled: showingVideo && (!useFullCanvas || appWindow.winRadius > 0)
-        layer.smooth: true
-        layer.effect: MultiEffect {
-            maskEnabled: true
-            maskSource: mpvVideo.useFullCanvas ? windowCornerMask : miniVideoMask
-            maskThresholdMin: 0.5
-            maskSpreadAtMin: 1.0
-        }
+        // Direct zero-FBO OpenGL rounded corners (12px docked in MiniPlayer, winRadius in windowed Theater, 0 maximized/fullscreen)
+        cornerRadius: !showingVideo ? 0 : (useFullCanvas ? appWindow.winRadius : 12)
 
         x: !showingVideo ? 0 : (useFullCanvas ? 0 : miniX)
         y: !showingVideo ? 0 : (useFullCanvas ? 0 : miniY)
@@ -868,8 +860,9 @@ Window {
         targetWindow: appWindow
         audioRightPane: appWindow.audioRightPane
 
-        // Clip Audio Theater ambient canvas & Video Theater top/bottom scrims strictly inside rounded window corners
-        layer.enabled: visible && appWindow.winRadius > 0
+        // Clip Audio Theater ambient canvas & Video Theater top/bottom scrims strictly inside rounded window corners;
+        // release the full-screen HUD FBO immediately when HUD fades out during movie playback!
+        layer.enabled: visible && appWindow.winRadius > 0 && playerHud.hasEdgeVisuals
         layer.smooth: true
         layer.effect: MultiEffect {
             maskEnabled: true
@@ -1026,99 +1019,185 @@ Window {
         }
     }
 
-    MediaContextMenu {
+    // =========================================================================
+    // LAZY-LOADED MODALS (0 bytes RAM / 0 GPU FBOs until opened, auto-unloaded when closed)
+    // =========================================================================
+    Loader {
         id: mediaContextMenu
+        anchors.fill: parent
         z: 62
-        onPlayMedia: (p, pos) => appWindow.playMediaFile(p, pos, true)
-        onPlayFromStart: (p) => {
-            windowHelper.clearTextFocus()
-            mpv.playFromStart(p)
-            if (appSettings.autoOpenTheater || mediaLib.isVideoFile(p)) {
-                appWindow.theaterMode = true
-                playerHud.wakeHud()
-            }
-        }
-        onPlayTracks: (paths, idx, openTh) => appWindow.playTrackList(paths, idx, openTh)
-        onShuffleTracks: (paths) => {
-            if (paths && paths.length > 0) {
-                var copy = paths.slice()
-                for (var i = copy.length - 1; i > 0; --i) {
-                    var j = Math.floor(Math.random() * (i + 1))
-                    var tmp = copy[i]; copy[i] = copy[j]; copy[j] = tmp
+        active: false
+        readonly property bool isAnyModalOpen: item ? item.isAnyModalOpen : false
+        function openMenu(kind, it, wx, wy, opts) { active = true; if (item) item.openMenu(kind, it, wx, wy, opts) }
+        function closeAll() { if (item) item.closeAll() }
+        function handleEscape() { return item ? item.handleEscape() : false }
+
+        sourceComponent: Component {
+            MediaContextMenu {
+                anchors.fill: parent
+                onPlayMedia: (p, pos) => appWindow.playMediaFile(p, pos, true)
+                onPlayFromStart: (p) => {
+                    windowHelper.clearTextFocus()
+                    mpv.playFromStart(p)
+                    if (appSettings.autoOpenTheater || mediaLib.isVideoFile(p)) {
+                        appWindow.theaterMode = true
+                        playerHud.wakeHud()
+                    }
                 }
-                appWindow.playTrackList(copy, 0, false)
+                onPlayTracks: (paths, idx, openTh) => appWindow.playTrackList(paths, idx, openTh)
+                onShuffleTracks: (paths) => {
+                    if (paths && paths.length > 0) {
+                        var copy = paths.slice()
+                        for (var i = copy.length - 1; i > 0; --i) {
+                            var j = Math.floor(Math.random() * (i + 1))
+                            var tmp = copy[i]; copy[i] = copy[j]; copy[j] = tmp
+                        }
+                        appWindow.playTrackList(copy, 0, false)
+                    }
+                }
+                onOpenAlbumRequested: (alb, art, th) => {
+                    appWindow.currentSection = "music"
+                    musicView.openAlbum(alb, art, th)
+                }
+                onOpenArtistRequested: (art, th) => {
+                    appWindow.currentSection = "music"
+                    musicView.openArtist(art, th)
+                }
+                onOpenFolderRequested: (dir, name) => {
+                    appWindow.currentSection = "videos"
+                    videosView.openFolder(dir, name)
+                }
+                onPropertiesRequested: (it) => propertiesModal.openFor(it)
+                onToastRequested: (msg) => appWindow.showAppToast(msg)
+                onVisibleChanged: if (!visible && !opened && !isAnyModalOpen) ctxUnloadTimer.restart()
             }
         }
-        onOpenAlbumRequested: (alb, art, th) => {
-            appWindow.currentSection = "music"
-            musicView.openAlbum(alb, art, th)
+        Timer {
+            id: ctxUnloadTimer
+            interval: 600
+            onTriggered: if (mediaContextMenu.item && !mediaContextMenu.item.visible && !mediaContextMenu.item.opened && !mediaContextMenu.item.isAnyModalOpen) {
+                mediaContextMenu.active = false
+                memoryTrimTimer.restart()
+            }
         }
-        onOpenArtistRequested: (art, th) => {
-            appWindow.currentSection = "music"
-            musicView.openArtist(art, th)
-        }
-        onOpenFolderRequested: (dir, name) => {
-            appWindow.currentSection = "videos"
-            videosView.openFolder(dir, name)
-        }
-        onPropertiesRequested: (item) => propertiesModal.openFor(item)
-        onToastRequested: (msg) => appWindow.showAppToast(msg)
     }
 
-    PropertiesModal {
+    Loader {
         id: propertiesModal
+        anchors.fill: parent
         z: 63
-        onToastRequested: (msg) => appWindow.showAppToast(msg)
-        onFileUpdated: (oldPath, newPath, title, artist, album) => {
-            mpv.handleFileUpdated(oldPath, newPath, title, artist, album)
-        }
-    }
+        active: false
+        readonly property bool opened: item ? item.opened : false
+        function openFor(it) { active = true; if (item) item.openFor(it) }
+        function close() { if (item) item.close() }
+        function handleEscape() { return item ? item.handleEscape() : false }
 
-    SettingsModal {
-        id: settingsModal
-        z: 58
-        enabled: !fileBrowserModal.opened && !colorPickerModal.opened
-        onAddFolderRequested: (k) => appWindow.openAddFolderPicker(k)
-        onCustomColorRequested: (c) => colorPickerModal.openPicker(c, "Choose accent color")
-    }
-
-    CommandPalette {
-        id: commandPalette
-        z: 60
-        onPlayMedia: (p, pos) => appWindow.playMediaFile(p, pos, true)
-        onEnqueueMedia: (p) => mpv.openFile(p, true, 0)
-        onPlayTracks: (paths, idx, openTh) => appWindow.playTrackList(paths, idx, openTh)
-        onPlayUrl: (u) => {
-            mediaLib.recordNetworkStream(u, "")
-            mpv.openUrl(u, false)
-            appWindow.theaterMode = true
-            playerHud.wakeHud()
-        }
-        onNavigateSection: (sec) => {
-            if (sec === "settings") {
-                settingsModal.open("")
-                return
+        sourceComponent: Component {
+            PropertiesModal {
+                anchors.fill: parent
+                onToastRequested: (msg) => appWindow.showAppToast(msg)
+                onFileUpdated: (oldPath, newPath, title, artist, album) => {
+                    mpv.handleFileUpdated(oldPath, newPath, title, artist, album)
+                }
+                onVisibleChanged: if (!visible && !opened) propsUnloadTimer.restart()
             }
-            if (appWindow.theaterMode) appWindow.leaveTheater()
-            appWindow.currentSection = sec
         }
-        onOpenFileRequested: appWindow.openMediaFilesPicker()
-        onOpenUrlRequested: openUrlDialog.open()
-        onToggleSidebarRequested: {
-            sidebar.collapsed = !sidebar.collapsed
-            saveWindowTimer.restart()
+        Timer {
+            id: propsUnloadTimer
+            interval: 600
+            onTriggered: if (propertiesModal.item && !propertiesModal.item.visible && !propertiesModal.item.opened) {
+                propertiesModal.active = false
+                memoryTrimTimer.restart()
+            }
         }
-        onToggleFullscreenRequested: appWindow.toggleFullscreenMode()
-        onToggleTheaterRequested: {
-            if (appWindow.theaterMode) appWindow.leaveTheater()
-            else appWindow.enterTheater()
+    }
+
+    Loader {
+        id: settingsModal
+        anchors.fill: parent
+        z: 58
+        active: false
+        readonly property bool opened: item ? item.opened : false
+        function open(sec) { active = true; if (item) item.open(sec) }
+        function close() { if (item) item.close() }
+        function handleEscape() { return item ? item.handleEscape() : false }
+
+        sourceComponent: Component {
+            SettingsModal {
+                anchors.fill: parent
+                enabled: !fileBrowserModal.opened && !colorPickerModal.opened
+                onAddFolderRequested: (k) => appWindow.openAddFolderPicker(k)
+                onCustomColorRequested: (c) => colorPickerModal.openPicker(c, "Choose accent color")
+                onVisibleChanged: if (!visible && !opened) settingsUnloadTimer.restart()
+            }
         }
-        onSetAudioRightPaneRequested: (pane) => appWindow.audioRightPane = pane
-        onShuffleAllMusicRequested: {
-            var all = mediaLib.allMusicPaths()
-            if (all.length > 0) {
-                appWindow.playTrackList(all, 0, true)
-                mpv.toggleShuffle()
+        Timer {
+            id: settingsUnloadTimer
+            interval: 600
+            onTriggered: if (settingsModal.item && !settingsModal.item.visible && !settingsModal.item.opened) {
+                settingsModal.active = false
+                memoryTrimTimer.restart()
+            }
+        }
+    }
+
+    Loader {
+        id: commandPalette
+        anchors.fill: parent
+        z: 60
+        active: false
+        readonly property bool opened: item ? item.opened : false
+        function open(prefix) { active = true; if (item) item.open(prefix) }
+        function close() { if (item) item.close() }
+
+        sourceComponent: Component {
+            CommandPalette {
+                anchors.fill: parent
+                onPlayMedia: (p, pos) => appWindow.playMediaFile(p, pos, true)
+                onEnqueueMedia: (p) => mpv.openFile(p, true, 0)
+                onPlayTracks: (paths, idx, openTh) => appWindow.playTrackList(paths, idx, openTh)
+                onPlayUrl: (u) => {
+                    mediaLib.recordNetworkStream(u, "")
+                    mpv.openUrl(u, false)
+                    appWindow.theaterMode = true
+                    playerHud.wakeHud()
+                }
+                onNavigateSection: (sec) => {
+                    if (sec === "settings") {
+                        settingsModal.open("")
+                        return
+                    }
+                    if (appWindow.theaterMode) appWindow.leaveTheater()
+                    appWindow.currentSection = sec
+                }
+                onOpenFileRequested: appWindow.openMediaFilesPicker()
+                onOpenUrlRequested: openUrlDialog.open()
+                onToggleSidebarRequested: {
+                    sidebar.collapsed = !sidebar.collapsed
+                    saveWindowTimer.restart()
+                }
+                onToggleFullscreenRequested: appWindow.toggleFullscreenMode()
+                onToggleTheaterRequested: {
+                    if (appWindow.theaterMode) appWindow.leaveTheater()
+                    else appWindow.enterTheater()
+                }
+                onSetAudioRightPaneRequested: (pane) => appWindow.audioRightPane = pane
+                onShuffleAllMusicRequested: {
+                    var all = mediaLib.allMusicPaths()
+                    if (all.length > 0) {
+                        appWindow.playTrackList(all, 0, true)
+                        mpv.toggleShuffle()
+                    }
+                }
+                onVisibleChanged: if (!visible && !opened) cmdUnloadTimer.restart()
+            }
+        }
+        Timer {
+            id: cmdUnloadTimer
+            interval: 600
+            onTriggered: if (commandPalette.item && !commandPalette.item.visible && !commandPalette.item.opened) {
+                commandPalette.active = false
+                memoryTrimTimer.restart()
             }
         }
     }
@@ -1133,61 +1212,124 @@ Window {
         }
     }
 
-    ScreenshotModal {
+    Loader {
         id: screenshotModal
+        anchors.fill: parent
         z: 63
-        enabled: !fileBrowserModal.opened
-        onChooseFolderRequested: (dir) => appWindow.openScreenshotFolderPicker(dir)
-        onRecaptureRequested: (includeSubs) => appWindow.triggerNativeScreenshotCapture(includeSubs)
-        onClosedWithResume: (shouldResume) => {
-            nativeShotDelayTimer.stop()
-            mpv.finishNativeScreenshot()
-            if (shouldResume && mpv.hasMedia && mpv.paused) {
-                mpv.setPaused(false)
+        active: false
+        readonly property bool opened: item ? item.opened : false
+        function open(wasPlaying) { active = true; if (item) item.open(wasPlaying) }
+        function close() { if (item) item.close() }
+        function handleEscape() { return item ? item.handleEscape() : false }
+
+        sourceComponent: Component {
+            ScreenshotModal {
+                anchors.fill: parent
+                enabled: !fileBrowserModal.opened
+                onChooseFolderRequested: (dir) => appWindow.openScreenshotFolderPicker(dir)
+                onRecaptureRequested: (includeSubs) => appWindow.triggerNativeScreenshotCapture(includeSubs)
+                onClosedWithResume: (shouldResume) => {
+                    nativeShotDelayTimer.stop()
+                    mpv.finishNativeScreenshot()
+                    if (shouldResume && mpv.hasMedia && mpv.paused) {
+                        mpv.setPaused(false)
+                    }
+                }
+                onToastRequested: (msg) => appWindow.showAppToast(msg)
+                onVisibleChanged: if (!visible && !opened) shotUnloadTimer.restart()
             }
         }
-        onToastRequested: (msg) => appWindow.showAppToast(msg)
+        Timer {
+            id: shotUnloadTimer
+            interval: 600
+            onTriggered: if (screenshotModal.item && !screenshotModal.item.visible && !screenshotModal.item.opened) {
+                screenshotModal.active = false
+                memoryTrimTimer.restart()
+            }
+        }
     }
 
-    ColorPickerModal {
+    Loader {
         id: colorPickerModal
+        anchors.fill: parent
         z: 65
-        onAccepted: (hex) => appSettings.accentColor = hex
-        onResetRequested: appSettings.accentColor = ""
+        active: false
+        readonly property bool opened: item ? item.opened : false
+        function openPicker(hex, title) { active = true; if (item) item.openPicker(hex, title) }
+        function close() { if (item) item.close() }
+        function handleEscape() { return item ? item.handleEscape() : false }
+
+        sourceComponent: Component {
+            ColorPickerModal {
+                anchors.fill: parent
+                onAccepted: (hex) => appSettings.accentColor = hex
+                onResetRequested: appSettings.accentColor = ""
+                onVisibleChanged: if (!visible && !opened) colorUnloadTimer.restart()
+            }
+        }
+        Timer {
+            id: colorUnloadTimer
+            interval: 600
+            onTriggered: if (colorPickerModal.item && !colorPickerModal.item.visible && !colorPickerModal.item.opened) {
+                colorPickerModal.active = false
+                memoryTrimTimer.restart()
+            }
+        }
     }
 
-    FileBrowserModal {
+    Loader {
         id: fileBrowserModal
+        anchors.fill: parent
         z: 64
-        onAccepted: (purpose, paths) => {
-            if (!paths || paths.length === 0) return
-            if (purpose === "open-media") {
-                if (paths.length === 1) {
-                    appWindow.playMediaFile(paths[0], 0, true)
-                } else {
-                    appWindow.playTrackList(paths, 0, true)
+        active: false
+        readonly property bool opened: item ? item.opened : false
+        function openBrowser(opts) { active = true; if (item) item.openBrowser(opts) }
+        function close() { if (item) item.close() }
+        function handleEscape() { return item ? item.handleEscape() : false }
+
+        sourceComponent: Component {
+            FileBrowserModal {
+                anchors.fill: parent
+                onAccepted: (purpose, paths) => {
+                    if (!paths || paths.length === 0) return
+                    if (purpose === "open-media") {
+                        if (paths.length === 1) {
+                            appWindow.playMediaFile(paths[0], 0, true)
+                        } else {
+                            appWindow.playTrackList(paths, 0, true)
+                        }
+                    } else if (purpose === "append-queue") {
+                        for (var i = 0; i < paths.length; ++i) {
+                            mpv.openFile(paths[i], true, 0)
+                        }
+                        appWindow.showAppToast(paths.length === 1 ? "Added to play queue" : ("Added " + paths.length + " files to play queue"))
+                    } else if (purpose === "subtitle") {
+                        mpv.addSubtitleFile(paths[0])
+                    } else if (purpose === "import-m3u") {
+                        mediaLib.importM3uPlaylist(paths[0])
+                        appWindow.showAppToast("Playlist imported")
+                    } else if (purpose === "playlist-files") {
+                        if (appWindow.pendingPlaylistId <= 0) return
+                        for (var j = 0; j < paths.length; ++j) {
+                            mediaLib.addToPlaylist(appWindow.pendingPlaylistId, paths[j], "")
+                        }
+                        appWindow.showAppToast(paths.length === 1 ? "Added to playlist" : ("Added " + paths.length + " files to playlist"))
+                    } else if (purpose === "add-folder") {
+                        mediaLib.addFolder(paths[0], appWindow.pendingFolderKind)
+                        appWindow.showAppToast(appWindow.pendingFolderKind === "music" ? "Music folder added" : "Video folder added")
+                    } else if (purpose === "screenshot-save-dir") {
+                        screenshotMgr.saveDir = paths[0]
+                    }
                 }
-            } else if (purpose === "append-queue") {
-                for (var i = 0; i < paths.length; ++i) {
-                    mpv.openFile(paths[i], true, 0)
-                }
-                appWindow.showAppToast(paths.length === 1 ? "Added to play queue" : ("Added " + paths.length + " files to play queue"))
-            } else if (purpose === "subtitle") {
-                mpv.addSubtitleFile(paths[0])
-            } else if (purpose === "import-m3u") {
-                mediaLib.importM3uPlaylist(paths[0])
-                appWindow.showAppToast("Playlist imported")
-            } else if (purpose === "playlist-files") {
-                if (appWindow.pendingPlaylistId <= 0) return
-                for (var j = 0; j < paths.length; ++j) {
-                    mediaLib.addToPlaylist(appWindow.pendingPlaylistId, paths[j], "")
-                }
-                appWindow.showAppToast(paths.length === 1 ? "Added to playlist" : ("Added " + paths.length + " files to playlist"))
-            } else if (purpose === "add-folder") {
-                mediaLib.addFolder(paths[0], appWindow.pendingFolderKind)
-                appWindow.showAppToast(appWindow.pendingFolderKind === "music" ? "Music folder added" : "Video folder added")
-            } else if (purpose === "screenshot-save-dir") {
-                screenshotMgr.saveDir = paths[0]
+                onVisibleChanged: if (!visible && !opened) fbUnloadTimer.restart()
+            }
+        }
+        Timer {
+            id: fbUnloadTimer
+            interval: 600
+            onTriggered: if (fileBrowserModal.item && !fileBrowserModal.item.visible && !fileBrowserModal.item.opened) {
+                fileBrowserModal.active = false
+                memoryTrimTimer.restart()
             }
         }
     }

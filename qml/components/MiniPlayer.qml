@@ -124,6 +124,7 @@ Item {
                         anchors.fill: parent
                         visible: !mpv.hasVideo
                         source: mediaLib.thumbUrl(mpv.currentPath)
+                        sourceSize.width: 160
                         fillMode: Image.PreserveAspectCrop
                         asynchronous: true
                         smooth: true

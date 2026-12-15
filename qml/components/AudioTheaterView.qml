@@ -586,7 +586,7 @@ Item {
                     spacing: 4
 
                     Repeater {
-                        model: mpv.playlistItems
+                        model: (root.visible && root.rightPane === "queue") ? mpv.playlistItems : []
                         delegate: Rectangle {
                             id: trackRow
                             readonly property bool isCurrent: modelData.current === true
@@ -668,6 +668,7 @@ Item {
                                             id: rowThumb
                                             anchors.fill: parent
                                             source: mediaLib.thumbUrl(modelData.path)
+                                            sourceSize.width: 128
                                             fillMode: Image.PreserveAspectCrop
                                             asynchronous: true
                                             cache: true

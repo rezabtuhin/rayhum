@@ -9,6 +9,7 @@ SmoothScrollView {
     contentWidth: width
     contentHeight: mainCol.implicitHeight + 52
 
+    property bool isActiveView: true
     property string subTab: appSettings.musicTab // "songs" | "albums" | "artists" (persisted)
     property int slideDir: 1
     property real sortPulse: 0.0
@@ -1881,7 +1882,7 @@ SmoothScrollView {
                     spacing: 18
 
                     Repeater {
-                        model: root.viewMode === "grid" ? mediaLib.musicTracks : []
+                        model: (root.isActiveView && !root.inDetailPage && root.subTab === "songs" && root.viewMode === "grid") ? mediaLib.musicTracks : []
                         delegate: MediaCard {
                             readonly property int cols: Math.max(3, Math.floor((mainCol.width + 18) / 184))
                             width: Math.floor((mainCol.width - (cols - 1) * 18) / cols)
@@ -1916,7 +1917,7 @@ SmoothScrollView {
                         spacing: 2
 
                         Repeater {
-                            model: root.viewMode === "list" ? mediaLib.musicTracks : []
+                            model: (root.isActiveView && !root.inDetailPage && root.subTab === "songs" && root.viewMode === "list") ? mediaLib.musicTracks : []
                             delegate: Rectangle {
                                 id: sListRow
                                 readonly property bool isCurrent: mpv.currentPath === modelData.path
@@ -1983,6 +1984,7 @@ SmoothScrollView {
                                                 id: slImg
                                                 anchors.fill: parent
                                                 source: modelData.thumbUrl
+                                                sourceSize.width: 128
                                                 fillMode: Image.PreserveAspectCrop
                                                 asynchronous: true
                                                 cache: true
@@ -2097,7 +2099,7 @@ SmoothScrollView {
                         spacing: 1
 
                         Repeater {
-                            model: root.viewMode === "compact" ? mediaLib.musicTracks : []
+                            model: (root.isActiveView && !root.inDetailPage && root.subTab === "songs" && root.viewMode === "compact") ? mediaLib.musicTracks : []
                             delegate: Rectangle {
                                 id: sCompRow
                                 readonly property bool isCurrent: mpv.currentPath === modelData.path
@@ -2203,7 +2205,7 @@ SmoothScrollView {
                 spacing: 18
 
                 Repeater {
-                    model: mediaLib.musicAlbums
+                    model: (root.isActiveView && !root.inDetailPage && root.subTab === "albums") ? mediaLib.musicAlbums : []
                     delegate: MediaCard {
                         readonly property int cols: Math.max(3, Math.floor((mainCol.width + 18) / 192))
                         readonly property bool isThisAlbumLoaded: mpv.hasMedia
@@ -2243,7 +2245,7 @@ SmoothScrollView {
                 spacing: 16
 
                 Repeater {
-                    model: mediaLib.musicArtists
+                    model: (root.isActiveView && !root.inDetailPage && root.subTab === "artists") ? mediaLib.musicArtists : []
                     delegate: Rectangle {
                         readonly property int cols: Math.max(2, Math.floor((mainCol.width + 16) / 260))
                         width: Math.floor((mainCol.width - (cols - 1) * 16) / cols)
@@ -2296,8 +2298,9 @@ SmoothScrollView {
                                         source: mediaVisuals.artistRevision >= 0
                                             ? mediaVisuals.artistAvatarUrl(modelData.artist, modelData.thumbUrl)
                                             : modelData.thumbUrl
+                                        sourceSize.width: 128
                                         fillMode: Image.PreserveAspectCrop
-                                        verticalAlignment: (sourceSize.width > 0 && sourceSize.height > sourceSize.width * 1.15)
+                                        verticalAlignment: (implicitWidth > 0 && implicitHeight > implicitWidth * 1.15)
                                             ? Image.AlignTop : Image.AlignVCenter
                                         asynchronous: true
                                         cache: true

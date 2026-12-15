@@ -11,6 +11,7 @@ SmoothScrollView {
     contentHeight: mainCol.implicitHeight + 48
 
     property bool isActiveView: true
+    property bool keepLoaded: true
 
     signal playMedia(string path, real resumePos)
     signal enqueueMedia(string path)
@@ -90,6 +91,8 @@ SmoothScrollView {
     property string lastHeroVisualKey: ""
 
     function syncHeroVisuals() {
+        // Never spawn heavy background ffmpeg montage / visual fetches while Home is hidden behind Theater or another tab
+        if (!root.isActiveView) return
         if (!heroItem) {
             lastHeroVisualKey = ""
             mediaVisuals.clearHero()
@@ -106,9 +109,10 @@ SmoothScrollView {
         }
     }
 
-    onHeroItemChanged: syncHeroVisuals()
-    onHeroArtistChanged: if (heroIsMusic) syncHeroVisuals()
-    Component.onCompleted: syncHeroVisuals()
+    onIsActiveViewChanged: if (isActiveView) syncHeroVisuals()
+    onHeroItemChanged: if (isActiveView) syncHeroVisuals()
+    onHeroArtistChanged: if (isActiveView && heroIsMusic) syncHeroVisuals()
+    Component.onCompleted: if (isActiveView) syncHeroVisuals()
 
     ColumnLayout {
         id: mainCol
@@ -209,8 +213,8 @@ SmoothScrollView {
                 HeroVideoPlayer {
                     id: heroVideoPreview
                     anchors.fill: parent
-                    visible: !root.heroIsMusic && mediaVisuals.heroVideoClip.length > 0
-                    source: (!root.heroIsMusic && root.heroItem !== null) ? mediaVisuals.heroVideoClip : ""
+                    visible: !root.heroIsMusic && root.isActiveView && mediaVisuals.heroVideoClip.length > 0
+                    source: (!root.heroIsMusic && root.isActiveView && root.heroItem !== null) ? mediaVisuals.heroVideoClip : ""
                     active: !root.heroIsMusic && root.isActiveView && root.visible && mediaVisuals.heroVideoClip.length > 0
                 }
 
@@ -516,7 +520,7 @@ SmoothScrollView {
                 spacing: 16
 
                 Repeater {
-                    model: mediaLib.continueWatching
+                    model: root.keepLoaded ? mediaLib.continueWatching : []
                     delegate: MediaCard {
                         readonly property int cols: Math.max(2, Math.floor((mainCol.width + 16) / 256))
                         width: Math.floor((mainCol.width - (cols - 1) * 16) / cols)
@@ -568,7 +572,7 @@ SmoothScrollView {
                 spacing: 16
 
                 Repeater {
-                    model: mediaLib.recentItems
+                    model: root.keepLoaded ? mediaLib.recentItems : []
                     delegate: MediaCard {
                         readonly property int cols: Math.max(2, Math.floor((mainCol.width + 16) / 256))
                         width: Math.floor((mainCol.width - (cols - 1) * 16) / cols)

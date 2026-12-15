@@ -9,6 +9,7 @@ SmoothScrollView {
     contentWidth: width
     contentHeight: mainCol.implicitHeight + 48
 
+    property bool isActiveView: true
     property int selectedPlaylistId: -1
     property string selectedPlaylistName: ""
     property var entries: []
@@ -364,6 +365,7 @@ SmoothScrollView {
                                 Image {
                                     anchors.fill: parent
                                     source: modelData.thumbUrl || ""
+                                    sourceSize.width: 128
                                     fillMode: Image.PreserveAspectCrop
                                     asynchronous: true
                                     smooth: true
@@ -465,7 +467,7 @@ SmoothScrollView {
             spacing: 16
 
             Repeater {
-                model: mediaLib.savedPlaylists
+                model: (root.isActiveView && !root.inDetailView) ? mediaLib.savedPlaylists : []
                 delegate: MediaCard {
                     readonly property int cols: Math.max(3, Math.floor((mainCol.width + 16) / 210))
                     width: Math.floor((mainCol.width - (cols - 1) * 16) / cols)

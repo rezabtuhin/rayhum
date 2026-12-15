@@ -14,6 +14,9 @@
 
 #include <mpv/client.h>
 #include <mpv/render_gl.h>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 namespace {
 void *heroGetProcAddress(void * /*ctx*/, const char *name)
@@ -42,15 +45,7 @@ public:
 
     ~HeroVideoRenderer() override
     {
-        if (m_renderCtx) {
-            mpv_render_context_set_update_callback(m_renderCtx, nullptr, nullptr);
-            mpv_render_context_free(m_renderCtx);
-            m_renderCtx = nullptr;
-        }
-        if (m_mpv) {
-            mpv_terminate_destroy(m_mpv);
-            m_mpv = nullptr;
-        }
+        destroyMpv();
     }
 
     QOpenGLFramebufferObject *createFramebufferObject(const QSize &size) override
@@ -67,7 +62,27 @@ public:
         const QString desiredSrc = normalizeSourcePath(player->source());
         const bool desiredActive = player->active();
 
-        if (desiredSrc != m_loadedSource) {
+        // Completely release libmpv + GPU render context whenever Home Hero is hidden
+        // (e.g. during Theater Mode or on Videos/Music tabs) so zero RAM/VRAM is held idle.
+        if (!desiredActive || desiredSrc.isEmpty() || !QFileInfo::exists(desiredSrc)) {
+            const bool hadMedia = !m_loadedSource.isEmpty() || m_mpv != nullptr;
+            m_loadedSource.clear();
+            m_lastActive = false;
+            m_reportedFrame = false;
+            m_videoStarted = false;
+            if (m_mpv || m_renderCtx) {
+                destroyMpv();
+            }
+            if (hadMedia && m_item) {
+                QPointer<HeroVideoPlayer> safeItem = m_item;
+                QMetaObject::invokeMethod(player, [safeItem]() {
+                    if (safeItem) safeItem->markHasFrame(false);
+                }, Qt::QueuedConnection);
+            }
+            return;
+        }
+
+        if (desiredSrc != m_loadedSource || !m_mpv) {
             m_loadedSource = desiredSrc;
             m_reportedFrame = false;
             m_videoStarted = false;
@@ -78,15 +93,6 @@ public:
                 }, Qt::QueuedConnection);
             }
 
-            if (desiredSrc.isEmpty() || !QFileInfo::exists(desiredSrc)) {
-                if (m_mpv) {
-                    const char *stopCmd[] = {"stop", nullptr};
-                    mpv_command_async(m_mpv, 0, stopCmd);
-                }
-                m_lastActive = desiredActive;
-                return;
-            }
-
             if (!m_mpv && !initMpv()) {
                 return;
             }
@@ -95,16 +101,16 @@ public:
             const char *loadCmd[] = {"loadfile", utf8.constData(), "replace", nullptr};
             mpv_command_async(m_mpv, 0, loadCmd);
 
-            int pauseFlag = desiredActive ? 0 : 1;
+            int pauseFlag = 0;
             mpv_set_property_async(m_mpv, 0, "pause", MPV_FORMAT_FLAG, &pauseFlag);
-            m_lastActive = desiredActive;
+            m_lastActive = true;
             return;
         }
 
-        if (m_mpv && desiredActive != m_lastActive) {
-            int pauseFlag = desiredActive ? 0 : 1;
+        if (m_mpv && !m_lastActive) {
+            int pauseFlag = 0;
             mpv_set_property_async(m_mpv, 0, "pause", MPV_FORMAT_FLAG, &pauseFlag);
-            m_lastActive = desiredActive;
+            m_lastActive = true;
         }
     }
 
@@ -158,6 +164,22 @@ public:
     }
 
 private:
+    void destroyMpv()
+    {
+        if (m_renderCtx) {
+            mpv_render_context_set_update_callback(m_renderCtx, nullptr, nullptr);
+            mpv_render_context_free(m_renderCtx);
+            m_renderCtx = nullptr;
+        }
+        if (m_mpv) {
+            mpv_terminate_destroy(m_mpv);
+            m_mpv = nullptr;
+#ifdef __GLIBC__
+            malloc_trim(0);
+#endif
+        }
+    }
+
     static void onRenderUpdate(void *ctx)
     {
         auto *self = static_cast<HeroVideoRenderer *>(ctx);
@@ -191,6 +213,10 @@ private:
         mpv_set_option_string(m_mpv, "terminal", "no");
         mpv_set_option_string(m_mpv, "config", "no");
         mpv_set_option_string(m_mpv, "ytdl", "no");
+        mpv_set_option_string(m_mpv, "cache", "no");
+        mpv_set_option_string(m_mpv, "demuxer-max-bytes", "4MiB");
+        mpv_set_option_string(m_mpv, "demuxer-max-back-bytes", "1MiB");
+        mpv_set_option_string(m_mpv, "vd-lavc-threads", "2");
 
         if (mpv_initialize(m_mpv) < 0) {
             mpv_terminate_destroy(m_mpv);

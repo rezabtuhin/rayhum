@@ -3,13 +3,19 @@
 
 #include <QGuiApplication>
 #include <QMetaObject>
+#include <QOpenGLBuffer>
 #include <QOpenGLContext>
 #include <QOpenGLFramebufferObject>
 #include <QOpenGLFramebufferObjectFormat>
 #include <QOpenGLFunctions>
+#include <QOpenGLShaderProgram>
+#include <QOpenGLVertexArrayObject>
 #include <QPointer>
 #include <QQuickWindow>
+#include <QSurfaceFormat>
 #include <QtGui/qguiapplication_platform.h>
+#include <cmath>
+#include <memory>
 
 #include <mpv/render_gl.h>
 
@@ -35,6 +41,9 @@ public:
             mpv_render_context_free(m_renderCtx);
             m_renderCtx = nullptr;
         }
+        if (m_cornerVbo.isCreated()) m_cornerVbo.destroy();
+        if (m_cornerVao.isCreated()) m_cornerVao.destroy();
+        m_cornerProg.reset();
     }
 
     QOpenGLFramebufferObject *createFramebufferObject(const QSize &size) override
@@ -61,6 +70,8 @@ public:
         if (reqSz.isValid() && reqSz.width() > 0 && reqSz.height() > 0) {
             m_pendingCaptureSize = reqSz;
         }
+        const qreal dpr = m_window ? m_window->effectiveDevicePixelRatio() : 1.0;
+        m_cornerRadiusPx = static_cast<float>(qMax<qreal>(0.0, videoItem->cornerRadius()) * dpr);
     }
 
     void render() override
@@ -155,10 +166,152 @@ public:
 
         mpv_render_context_render(m_renderCtx, params);
 
+        if (m_cornerRadiusPx > 0.5f) {
+            applyRoundedCorners(fbo);
+        }
+
         m_window->endExternalCommands();
     }
 
 private:
+    bool ensureCornerShader()
+    {
+        if (m_cornerInitTried) return m_cornerProg != nullptr;
+        m_cornerInitTried = true;
+
+        auto *ctx = QOpenGLContext::currentContext();
+        if (!ctx) return false;
+        const bool isCore = !ctx->isOpenGLES() && (ctx->format().profile() == QSurfaceFormat::CoreProfile);
+
+        auto prog = std::make_unique<QOpenGLShaderProgram>();
+        const char *vsrc = isCore
+            ? "#version 330 core\n"
+              "layout(location = 0) in vec2 aPos;\n"
+              "void main() { gl_Position = vec4(aPos, 0.0, 1.0); }\n"
+            : "attribute vec2 aPos;\n"
+              "void main() { gl_Position = vec4(aPos, 0.0, 1.0); }\n";
+        const char *fsrc = isCore
+            ? "#version 330 core\n"
+              "uniform vec2 uSize;\n"
+              "uniform float uRadius;\n"
+              "out vec4 fragColor;\n"
+              "void main() {\n"
+              "  vec2 p = min(gl_FragCoord.xy, uSize - gl_FragCoord.xy);\n"
+              "  if (p.x >= uRadius || p.y >= uRadius) discard;\n"
+              "  float d = length(vec2(uRadius) - p);\n"
+              "  float cov = clamp((uRadius + 0.5) - d, 0.0, 1.0);\n"
+              "  fragColor = vec4(0.0, 0.0, 0.0, cov);\n"
+              "}\n"
+            : "#ifdef GL_ES\nprecision mediump float;\n#endif\n"
+              "uniform vec2 uSize;\n"
+              "uniform float uRadius;\n"
+              "void main() {\n"
+              "  vec2 p = min(gl_FragCoord.xy, uSize - gl_FragCoord.xy);\n"
+              "  if (p.x >= uRadius || p.y >= uRadius) discard;\n"
+              "  float d = length(vec2(uRadius) - p);\n"
+              "  float cov = clamp((uRadius + 0.5) - d, 0.0, 1.0);\n"
+              "  gl_FragColor = vec4(0.0, 0.0, 0.0, cov);\n"
+              "}\n";
+
+        if (!prog->addShaderFromSourceCode(QOpenGLShader::Vertex, vsrc)
+            || !prog->addShaderFromSourceCode(QOpenGLShader::Fragment, fsrc)) {
+            return false;
+        }
+        prog->bindAttributeLocation("aPos", 0);
+        if (!prog->link()) {
+            return false;
+        }
+
+        static const float kQuad[8] = {
+            -1.0f, -1.0f,
+             1.0f, -1.0f,
+            -1.0f,  1.0f,
+             1.0f,  1.0f
+        };
+        if (m_cornerVao.create()) {
+            m_cornerVao.bind();
+        }
+        if (!m_cornerVbo.create()) {
+            if (m_cornerVao.isCreated()) m_cornerVao.release();
+            return false;
+        }
+        m_cornerVbo.bind();
+        m_cornerVbo.setUsagePattern(QOpenGLBuffer::StaticDraw);
+        m_cornerVbo.allocate(kQuad, sizeof(kQuad));
+        if (m_cornerVao.isCreated()) {
+            auto *gl = ctx->functions();
+            gl->glEnableVertexAttribArray(0);
+            gl->glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), nullptr);
+            m_cornerVao.release();
+        }
+        m_cornerVbo.release();
+
+        m_uSizeLoc = prog->uniformLocation("uSize");
+        m_uRadiusLoc = prog->uniformLocation("uRadius");
+        m_cornerProg = std::move(prog);
+        return true;
+    }
+
+    void applyRoundedCorners(QOpenGLFramebufferObject *fbo)
+    {
+        if (!fbo || fbo->width() <= 4 || fbo->height() <= 4) return;
+        auto *ctx = QOpenGLContext::currentContext();
+        if (!ctx || !ensureCornerShader()) return;
+        auto *gl = ctx->functions();
+        if (!gl) return;
+
+        const int w = fbo->width();
+        const int h = fbo->height();
+        const float r = qMin(m_cornerRadiusPx, static_cast<float>(qMin(w, h)) * 0.5f);
+        const int s = qMin(qMin(w, h), static_cast<int>(std::ceil(r)) + 2);
+        if (s <= 0) return;
+
+        // Re-bind display FBO and multiply ONLY the 4 tiny (r+2)x(r+2) corner squares by smooth coverage:
+        // zero extra FBOs, zero MultiEffect passes, exact premultiplied anti-aliased rounded corners.
+        fbo->bind();
+        gl->glViewport(0, 0, w, h);
+        gl->glDisable(GL_DEPTH_TEST);
+        gl->glDisable(GL_CULL_FACE);
+        gl->glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        gl->glEnable(GL_BLEND);
+        gl->glBlendEquation(GL_FUNC_ADD);
+        gl->glBlendFunc(GL_ZERO, GL_SRC_ALPHA);
+        gl->glEnable(GL_SCISSOR_TEST);
+
+        m_cornerProg->bind();
+        m_cornerProg->setUniformValue(m_uSizeLoc, QVector2D(static_cast<float>(w), static_cast<float>(h)));
+        m_cornerProg->setUniformValue(m_uRadiusLoc, r);
+
+        if (m_cornerVao.isCreated()) {
+            m_cornerVao.bind();
+        } else {
+            m_cornerVbo.bind();
+            gl->glEnableVertexAttribArray(0);
+            gl->glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(float), nullptr);
+        }
+
+        const int boxes[4][2] = {
+            {0, 0},
+            {w - s, 0},
+            {0, h - s},
+            {w - s, h - s}
+        };
+        for (int i = 0; i < 4; ++i) {
+            gl->glScissor(boxes[i][0], boxes[i][1], s, s);
+            gl->glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        }
+
+        if (m_cornerVao.isCreated()) {
+            m_cornerVao.release();
+        } else {
+            gl->glDisableVertexAttribArray(0);
+            m_cornerVbo.release();
+        }
+        m_cornerProg->release();
+        gl->glDisable(GL_SCISSOR_TEST);
+        gl->glDisable(GL_BLEND);
+    }
+
     static void onMpvRenderUpdate(void *ctx)
     {
         auto *item = static_cast<MpvVideoItem *>(ctx);
@@ -209,6 +362,13 @@ private:
     mpv_handle *m_mpv = nullptr;
     mpv_render_context *m_renderCtx = nullptr;
     QSize m_pendingCaptureSize;
+    float m_cornerRadiusPx = 0.0f;
+    bool m_cornerInitTried = false;
+    std::unique_ptr<QOpenGLShaderProgram> m_cornerProg;
+    QOpenGLBuffer m_cornerVbo{QOpenGLBuffer::VertexBuffer};
+    QOpenGLVertexArrayObject m_cornerVao;
+    int m_uSizeLoc = -1;
+    int m_uRadiusLoc = -1;
 };
 } // namespace
 
@@ -225,6 +385,15 @@ void MpvVideoItem::setController(MpvController *controller)
     if (m_controller == controller) return;
     m_controller = controller;
     emit controllerChanged();
+    update();
+}
+
+void MpvVideoItem::setCornerRadius(qreal radius)
+{
+    const qreal clamped = qMax<qreal>(0.0, radius);
+    if (qFuzzyCompare(m_cornerRadius + 1.0, clamped + 1.0)) return;
+    m_cornerRadius = clamped;
+    emit cornerRadiusChanged();
     update();
 }
 

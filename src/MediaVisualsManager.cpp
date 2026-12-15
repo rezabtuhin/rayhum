@@ -99,6 +99,7 @@ bool extractPosterFrame(const QString &filePath, double sec, const QString &outF
     proc.start(RayhumTools::findTool(QStringLiteral("ffmpeg")), {
         QStringLiteral("-y"),
         QStringLiteral("-loglevel"), QStringLiteral("error"),
+        QStringLiteral("-threads"), QStringLiteral("2"),
         QStringLiteral("-ss"), QString::number(qMax(0.0, sec), 'f', 2),
         QStringLiteral("-i"), filePath,
         QStringLiteral("-an"), QStringLiteral("-sn"),
@@ -186,6 +187,7 @@ bool runFfmpegMontage(const QString &filePath,
     args << QStringLiteral("-filter_complex") << filter
          << QStringLiteral("-map") << QStringLiteral("[vout]")
          << QStringLiteral("-an") << QStringLiteral("-sn")
+         << QStringLiteral("-threads") << QStringLiteral("2")
          << QStringLiteral("-c:v") << QStringLiteral("libx264")
          << QStringLiteral("-preset") << QStringLiteral("ultrafast")
          << QStringLiteral("-crf") << QStringLiteral("25")

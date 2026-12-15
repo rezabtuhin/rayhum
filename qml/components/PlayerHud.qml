@@ -26,6 +26,7 @@ Item {
     property bool hudVisible: true
     property string activePopover: "" // "" | "speed" | "tracks" | "chapters" | "queue" | "picture"
     readonly property bool hasOpenPopover: activePopover.length > 0
+    readonly property bool hasEdgeVisuals: root.isAudioMode || topOverlay.visible || bottomOverlay.visible
 
     property color audioPopoverBase: Qt.darker(mediaLib.palettePrimary, 2.35)
     Behavior on audioPopoverBase { ColorAnimation { duration: 650; easing.type: Easing.InOutCubic } }
@@ -149,14 +150,20 @@ Item {
         }
     }
 
-    // Dedicated Audio Theater Canvas (animated adaptive background + left Album Art/Metadata + right Lyrics/Queue)
-    AudioTheaterView {
+    // Dedicated Audio Theater Canvas (lazy-loaded ONLY when playing audio; 0 bytes RAM/VRAM during video playback!)
+    Loader {
         id: audioTheater
         anchors.fill: parent
         z: 2
+        active: root.isAudioMode && root.visible
         visible: root.isAudioMode
-        rightPane: root.audioRightPane
-        onRequestRightPane: (pane) => root.setAudioRightPane(pane)
+        sourceComponent: Component {
+            AudioTheaterView {
+                anchors.fill: parent
+                rightPane: root.audioRightPane
+                onRequestRightPane: (pane) => root.setAudioRightPane(pane)
+            }
+        }
     }
 
     // Center buffering pill
@@ -1113,33 +1120,62 @@ Item {
     }
 
     // =========================================================================
-    // UNIFIED NON-MODAL FLOATING GLASS POPOVER (Speed, Tracks, Chapters, Queue, Picture)
+    // UNIFIED NON-MODAL FLOATING GLASS POPOVER (lazy-loaded ONLY when open!)
     // =========================================================================
-    PlayerPopover {
+    Loader {
         id: playerPopover
         z: 18
-        activeKind: root.activePopover
-        availableWidth: root.width
-        maxPopoverHeight: Math.max(200, root.height - (root.isAudioMode ? 226 : 206))
-        isAudioMode: root.isAudioMode
-        accentColor: root.seekAccent
-        audioGlassBase: root.audioPopoverBase
-        anchorCenterX: {
-            var btn = speedBtn
-            switch (renderedKind) {
-            case "tracks":   btn = tracksBtn; break
-            case "chapters": btn = chaptersBtn; break
-            case "queue":    btn = queueBtn; break
-            case "picture":  btn = pictureBtn; break
-            default:         btn = speedBtn; break
-            }
-            return 24 + btn.x + btn.width / 2
-        }
         anchors.bottom: parent.bottom
         anchors.bottomMargin: root.isAudioMode ? 126 : 108
+        active: false
+        readonly property bool hovered: item ? item.hovered : false
 
-        onLoadSubtitleRequested: root.loadSubtitleRequested()
-        onInteractionOccurred: root.wakeHud()
+        Connections {
+            target: root
+            function onActivePopoverChanged() {
+                if (root.activePopover.length > 0) {
+                    popoverUnloadTimer.stop()
+                    playerPopover.active = true
+                } else if (playerPopover.active) {
+                    popoverUnloadTimer.restart()
+                }
+            }
+        }
+
+        Timer {
+            id: popoverUnloadTimer
+            interval: 350
+            onTriggered: if (root.activePopover.length === 0) {
+                playerPopover.active = false
+                windowHelper.trimMemory()
+            }
+        }
+
+        sourceComponent: Component {
+            PlayerPopover {
+                activeKind: root.activePopover
+                renderedKind: root.activePopover.length > 0 ? root.activePopover : "speed"
+                availableWidth: root.width
+                maxPopoverHeight: Math.max(200, root.height - (root.isAudioMode ? 226 : 206))
+                isAudioMode: root.isAudioMode
+                accentColor: root.seekAccent
+                audioGlassBase: root.audioPopoverBase
+                anchorCenterX: {
+                    var btn = speedBtn
+                    switch (renderedKind) {
+                    case "tracks":   btn = tracksBtn; break
+                    case "chapters": btn = chaptersBtn; break
+                    case "queue":    btn = queueBtn; break
+                    case "picture":  btn = pictureBtn; break
+                    default:         btn = speedBtn; break
+                    }
+                    return 24 + btn.x + btn.width / 2
+                }
+
+                onLoadSubtitleRequested: root.loadSubtitleRequested()
+                onInteractionOccurred: root.wakeHud()
+            }
+        }
     }
 
     component HudIconBtn: Rectangle {

@@ -193,6 +193,7 @@ int main(int argc, char *argv[])
                      &screenshotMgr, &ScreenshotManager::setCapturedImage);
 
     QQmlApplicationEngine engine;
+    windowHelper.attachEngine(&engine);
     engine.addImageProvider(QStringLiteral("thumb"), new ThumbnailProvider(ThumbnailProvider::CardThumb));
     engine.addImageProvider(QStringLiteral("preview"), new ThumbnailProvider(ThumbnailProvider::SeekPreview));
     engine.addImageProvider(QStringLiteral("screenshot"), new ScreenshotImageProvider(&screenshotMgr));

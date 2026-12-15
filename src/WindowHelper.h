@@ -6,10 +6,16 @@
 #include <QObject>
 #include <QOperatingSystemVersion>
 #include <QPainterPath>
+#include <QPointer>
+#include <QQmlEngine>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRegion>
 #include <QWindow>
+
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 #ifdef MPV_HAS_KWINDOWEFFECTS
 #include <KWindowEffects>
@@ -55,6 +61,22 @@ public:
         m_blurRadius = cornerRadius;
         m_blurDark = isDark;
         applyBlur(win);
+    }
+
+    void attachEngine(QQmlEngine *engine)
+    {
+        m_engine = engine;
+    }
+
+    Q_INVOKABLE void trimMemory()
+    {
+        if (m_engine) {
+            m_engine->collectGarbage();
+            m_engine->trimComponentCache();
+        }
+#ifdef __GLIBC__
+        malloc_trim(0);
+#endif
     }
 
     void attachWindow(QQuickWindow *win, MpvController *mpv)
@@ -546,6 +568,7 @@ private:
     }
 
     QQuickWindow *m_window = nullptr;
+    QPointer<QQmlEngine> m_engine;
     MpvController *m_mpv = nullptr;
     bool m_blurEnabled = true;
     int m_blurRadius = 16;

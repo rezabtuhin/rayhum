@@ -131,9 +131,9 @@ MpvController::MpvController(double initialVolume, bool initialMuted, QObject *p
     mpv_set_option(m_mpv, "volume", MPV_FORMAT_DOUBLE, &m_volume);
     int muteFlag = m_muted ? 1 : 0;
     mpv_set_option(m_mpv, "mute", MPV_FORMAT_FLAG, &muteFlag);
-    mpv_set_option_string(m_mpv, "cache", "yes");
-    mpv_set_option_string(m_mpv, "demuxer-max-bytes", "150MiB");
-    mpv_set_option_string(m_mpv, "demuxer-max-back-bytes", "50MiB");
+    mpv_set_option_string(m_mpv, "cache", "auto");
+    mpv_set_option_string(m_mpv, "demuxer-max-bytes", "24MiB");
+    mpv_set_option_string(m_mpv, "demuxer-max-back-bytes", "8MiB");
 
     const QString picDir = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
     if (!picDir.isEmpty()) {

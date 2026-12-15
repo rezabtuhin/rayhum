@@ -50,7 +50,8 @@ Item {
             width: root.width
             height: root.mediaHeight
 
-            // Sibling rounded alpha mask (keeps all zoomed images & overlays strictly inside radius)
+            // Sibling rounded alpha mask (keeps all zoomed images & overlays strictly inside radius;
+            // automatically releases GPU FBOs whenever the card or its parent view is hidden!)
             Rectangle {
                 id: thumbMask
                 anchors.fill: parent
@@ -58,7 +59,7 @@ Item {
                 color: "#FFFFFF"
                 antialiasing: true
                 visible: false
-                layer.enabled: true
+                layer.enabled: thumbBox.visible
                 layer.smooth: true
             }
 
@@ -66,7 +67,7 @@ Item {
             Item {
                 id: thumbClipped
                 anchors.fill: parent
-                layer.enabled: true
+                layer.enabled: thumbBox.visible
                 layer.smooth: true
                 layer.effect: MultiEffect {
                     maskEnabled: true
@@ -84,6 +85,8 @@ Item {
                     id: img
                     anchors.fill: parent
                     source: root.thumbSource
+                    sourceSize.width: 480
+                    sourceSize.height: root.square ? 480 : 270
                     fillMode: Image.PreserveAspectCrop
                     asynchronous: true
                     cache: true
