@@ -25,9 +25,9 @@ BuildRequires:  desktop-file-utils
 BuildRequires:  appstream
 
 Requires:       hicolor-icon-theme
-Requires:       qt6-qtdeclarative%{?_isa}
+Requires:       qt6-qtbase%{?_isa}
 Requires:       qt6-qtbase-gui%{?_isa}
-Requires:       qt6-qtbase-sql%{?_isa}
+Requires:       qt6-qtdeclarative%{?_isa}
 Recommends:     ffmpeg-free
 Recommends:     flac
 Recommends:     qt6-qtwayland%{?_isa}

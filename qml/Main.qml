@@ -88,8 +88,8 @@ Window {
             saveWindowTimer.restart()
         }
     }
-    onVisibilityChanged: {
-        if (visibility === Window.Maximized || visibility === Window.Windowed) {
+    onVisibilityChanged: (vis) => {
+        if (vis === Window.Maximized || vis === Window.Windowed) {
             saveWindowTimer.restart()
         }
     }

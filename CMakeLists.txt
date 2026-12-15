@@ -161,6 +161,7 @@ set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_add_qml_module(rayhum
     URI Rayhum
     VERSION 1.0
+    NO_CACHEGEN
     QML_FILES
         qml/Theme.qml
         qml/Main.qml
