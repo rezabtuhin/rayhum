@@ -120,8 +120,11 @@ jobs:
           curl -fSL -o linuxdeploy https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
           curl -fSL -o linuxdeploy-plugin-qt https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
           chmod +x linuxdeploy linuxdeploy-plugin-qt
+          # Keep only SQLite in sqldrivers so linuxdeploy-plugin-qt does not choke on unused DB plugins (e.g. libqsqlmimer.so -> libmimerapi.so)
+          find "${QT_ROOT_DIR}/plugins/sqldrivers" -maxdepth 1 -type f ! -name '*sqlite*' -delete
           export QMAKE="${QT_ROOT_DIR}/bin/qmake6"
           export QML_SOURCES_PATHS="$PWD/qml"
+          export QML_MODULES_PATHS="$PWD/build"
           export EXTRA_QT_PLUGINS="sqldrivers"
           export OUTPUT="Rayhum-${VER}-x86_64.AppImage"
           ./linuxdeploy --appimage-extract-and-run \
