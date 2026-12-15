@@ -15,8 +15,6 @@ find_package(Qt6 REQUIRED COMPONENTS
     Qml
     Quick
     QuickControls2
-    QuickDialogs2
-    QuickShapes
     OpenGL
     Sql
     Concurrent
@@ -209,8 +207,6 @@ target_link_libraries(rayhum PRIVATE
     Qt6::Qml
     Qt6::Quick
     Qt6::QuickControls2
-    Qt6::QuickDialogs2
-    Qt6::QuickShapes
     Qt6::OpenGL
     Qt6::Sql
     Qt6::Concurrent

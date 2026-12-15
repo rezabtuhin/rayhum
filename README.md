@@ -132,7 +132,7 @@ Grab the latest prebuilt installer for your platform from [**GitHub Releases**](
 
 ```bash
 sudo dnf install gcc-c++ cmake ninja-build pkgconf-pkg-config \
-    qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtquickcontrols2-devel \
+    qt6-qtbase-devel qt6-qtdeclarative-devel \
     kf6-kwindowsystem-devel mpv-devel mesa-libGL-devel ffmpeg-free flac
 
 cmake -S . -B build -GNinja -DCMAKE_BUILD_TYPE=Release
@@ -148,7 +148,7 @@ cmake --build build -j
 ```bash
 sudo apt install build-essential cmake ninja-build pkg-config \
     qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools libqt6opengl6-dev \
-    qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-dialogs \
+    qml6-module-qtquick qml6-module-qtquick-controls \
     qml6-module-qtquick-effects qml6-module-qtquick-layouts qml6-module-qtquick-shapes \
     qml6-module-qtquick-templates qml6-module-qtquick-window libqt6sql6-sqlite \
     libmpv-dev libmpv2 ffmpeg flac

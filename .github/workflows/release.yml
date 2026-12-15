@@ -32,7 +32,7 @@ jobs:
             https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-42.noarch.rpm
           dnf install -y \
             gcc-c++ cmake ninja-build pkgconf-pkg-config rpm-build rpmdevtools tar gzip \
-            qt6-qtbase-devel qt6-qtdeclarative-devel qt6-qtquickcontrols2-devel \
+            qt6-qtbase-devel qt6-qtdeclarative-devel \
             kf6-kwindowsystem-devel mpv-devel mesa-libGL-devel \
             desktop-file-utils appstream
 
@@ -69,7 +69,7 @@ jobs:
           apt-get install -y \
             build-essential cmake ninja-build pkg-config debhelper devscripts \
             qt6-base-dev qt6-declarative-dev qt6-declarative-dev-tools libqt6opengl6-dev \
-            libmpv-dev desktop-file-utils appstream
+            libgl-dev libmpv-dev desktop-file-utils appstream
 
       - name: Build DEB
         run: |
@@ -107,6 +107,7 @@ jobs:
       - name: Configure, build & stage AppDir
         run: |
           cmake -S . -B build -GNinja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH="${QT_ROOT_DIR}" \
             -DCMAKE_INSTALL_PREFIX=/usr \
             -DRAYHUM_LYRICS_PROXY_URL="${LYRICS_PROXY_URL}"
           cmake --build build -j$(nproc)
@@ -119,7 +120,7 @@ jobs:
           curl -fSL -o linuxdeploy https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
           curl -fSL -o linuxdeploy-plugin-qt https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage
           chmod +x linuxdeploy linuxdeploy-plugin-qt
-          export QMAKE="${Qt6_DIR}/bin/qmake6"
+          export QMAKE="${QT_ROOT_DIR}/bin/qmake6"
           export QML_SOURCES_PATHS="$PWD/qml"
           export EXTRA_QT_PLUGINS="sqldrivers"
           export OUTPUT="Rayhum-${VER}-x86_64.AppImage"
@@ -172,8 +173,12 @@ jobs:
       - name: Configure, Build & Package Windows Installer + Portable ZIP
         shell: cmd
         run: |
-          lib /def:C:\deps\mpv\mpv.def /out:C:\deps\mpv\mpv.lib /machine:x64
+          set "VER=%GITHUB_REF_NAME:v=%"
+          if "%VER%"=="" set "VER=${{ inputs.version || '1.0.0' }}"
+          if "%VER%"=="main" set "VER=${{ inputs.version || '1.0.0' }}"
+          lib /def:C:\deps\mpv\mpv.def /name:libmpv-2.dll /out:C:\deps\mpv\mpv.lib /machine:x64
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release ^
+            -DCMAKE_PREFIX_PATH="%QT_ROOT_DIR%" ^
             -DMPV_ROOT=C:\deps\mpv ^
             -DRAYHUM_LYRICS_PROXY_URL="%LYRICS_PROXY_URL%"
           cmake --build build --parallel
@@ -183,8 +188,8 @@ jobs:
           for /r C:\deps\ffmpeg %%F in (ffmpeg.exe ffprobe.exe) do copy "%%F" dist\Rayhum\
           copy LICENSE dist\Rayhum\LICENSES\GPL-3.0.txt
           copy THIRD_PARTY_NOTICES.md dist\Rayhum\LICENSES\
-          "%Qt6_DIR%\bin\windeployqt6.exe" --release --qmldir qml --no-translations dist\Rayhum\rayhum.exe
-          iscc /DStageDir=..\..\dist\Rayhum packaging\windows\rayhum.iss
+          "%QT_ROOT_DIR%\bin\windeployqt6.exe" --release --qmldir qml --no-translations dist\Rayhum\rayhum.exe
+          iscc /DAppVersion=%VER% /DStageDir=..\..\dist\Rayhum packaging\windows\rayhum.iss
 
       - name: Create Portable ZIP
         shell: pwsh
