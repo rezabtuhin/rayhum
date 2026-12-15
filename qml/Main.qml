@@ -128,7 +128,7 @@ Window {
     }
 
     property string currentSection: "home"
-    property bool theaterMode: false
+    property bool theaterMode: startupFiles && startupFiles.length > 0
     property real theaterProgress: theaterMode ? 1.0 : 0.0
     readonly property bool theaterAnimating: theaterProgress > 0.001 && theaterProgress < 0.999
     property string audioRightPane: "lyrics"

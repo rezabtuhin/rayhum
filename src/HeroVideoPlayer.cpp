@@ -1,4 +1,5 @@
 #include "HeroVideoPlayer.h"
+#include "MpvNativeDisplay.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -10,7 +11,6 @@
 #include <QPointer>
 #include <QQuickWindow>
 #include <QUrl>
-#include <QtGui/qguiapplication_platform.h>
 
 #include <mpv/client.h>
 #include <mpv/render_gl.h>
@@ -233,20 +233,7 @@ private:
         params.append({MPV_RENDER_PARAM_API_TYPE, const_cast<char *>(MPV_RENDER_API_TYPE_OPENGL)});
         params.append({MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, &glParams});
 
-#if QT_CONFIG(wayland)
-        if (auto *wlApp = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>()) {
-            if (auto *display = wlApp->display()) {
-                params.append({MPV_RENDER_PARAM_WL_DISPLAY, display});
-            }
-        }
-#endif
-#if QT_CONFIG(xcb)
-        if (auto *x11App = qGuiApp->nativeInterface<QNativeInterface::QX11Application>()) {
-            if (auto *display = x11App->display()) {
-                params.append({MPV_RENDER_PARAM_X11_DISPLAY, display});
-            }
-        }
-#endif
+        Rayhum::appendMpvNativeDisplayParams(params);
         params.append({MPV_RENDER_PARAM_INVALID, nullptr});
 
         if (mpv_render_context_create(&m_renderCtx, m_mpv, params.data()) < 0) {

@@ -126,6 +126,7 @@ qt_add_executable(rayhum
     src/main.cpp
     src/MpvController.h
     src/MpvController.cpp
+    src/MpvNativeDisplay.h
     src/MpvVideoItem.h
     src/MpvVideoItem.cpp
     src/HeroVideoPlayer.h
