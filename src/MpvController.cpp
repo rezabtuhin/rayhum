@@ -2062,11 +2062,24 @@ void MpvController::seekAbsolute(double seconds)
 
 void MpvController::seekRelative(double seconds)
 {
+    seekRelativeAdvanced(seconds, false, false, true);
+}
+
+void MpvController::seekRelativeAdvanced(double seconds, bool exact, bool keyframesOnly,
+                                         bool showToast, const QString &toastOverride)
+{
     const QByteArray s = QByteArray::number(seconds, 'f', 2);
-    const char *args[] = {"seek", s.constData(), "relative", nullptr};
+    const char *flags = exact ? "relative+exact" : (keyframesOnly ? "relative+keyframes" : "relative");
+    const char *args[] = {"seek", s.constData(), flags, nullptr};
     mpv_command_async(m_mpv, 0, args);
-    const QString sign = seconds >= 0 ? QStringLiteral("+") : QStringLiteral("");
-    emit toastMessage(QStringLiteral("%1%2s").arg(sign).arg(qRound(seconds)));
+    if (showToast) {
+        if (!toastOverride.isEmpty()) {
+            emit toastMessage(toastOverride);
+        } else {
+            const QString sign = seconds >= 0 ? QStringLiteral("+") : QStringLiteral("");
+            emit toastMessage(QStringLiteral("%1%2s").arg(sign).arg(qRound(seconds)));
+        }
+    }
 }
 
 void MpvController::frameStep()

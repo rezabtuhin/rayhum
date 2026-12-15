@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QElapsedTimer>
 #include <QEvent>
 #include <QGuiApplication>
 #include <QKeyEvent>
@@ -11,6 +12,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QRegion>
+#include <QTimer>
 #include <QWindow>
 
 #ifdef __GLIBC__
@@ -35,6 +37,17 @@ public:
     explicit WindowHelper(QObject *parent = nullptr)
         : QObject(parent)
     {
+        // Match mpv's built-in snappy hold-to-seek auto-repeat (input-ar-delay=200ms, input-ar-rate=40Hz)
+        // instead of waiting on slower OS key-repeat (~600ms / 25Hz).
+        m_seekRepeatDelay.setSingleShot(true);
+        m_seekRepeatDelay.setInterval(200);
+        m_seekRepeatTick.setInterval(25);
+        connect(&m_seekRepeatDelay, &QTimer::timeout, this, [this]() {
+            if (m_holdSeekKey == 0) return;
+            fireHoldSeekTick();
+            m_seekRepeatTick.start();
+        });
+        connect(&m_seekRepeatTick, &QTimer::timeout, this, &WindowHelper::fireHoldSeekTick);
     }
 
     bool nativeBlurAvailable() const
@@ -159,6 +172,13 @@ protected:
             const QEvent::Type t = event->type();
             if (t == QEvent::Show || t == QEvent::Expose || t == QEvent::Resize) {
                 applyBlur(m_window);
+            } else if (t == QEvent::FocusOut || t == QEvent::WindowDeactivate || t == QEvent::Hide) {
+                stopHoldSeek();
+            } else if (t == QEvent::KeyRelease && m_holdSeekKey != 0) {
+                auto *kre = static_cast<QKeyEvent *>(event);
+                if (!kre->isAutoRepeat() && kre->key() == m_holdSeekKey) {
+                    stopHoldSeek();
+                }
             }
         }
         if (watched != m_window || event->type() != QEvent::KeyPress || !m_mpv) {
@@ -278,30 +298,30 @@ protected:
             }
             break;
 
-        // Seeking
+        // Seeking (mpv-matched 200ms delay / 40Hz continuous hold-to-seek with keyframe snapping)
         case Qt::Key_Left:
-            if (ctrl) m_mpv->seekRelative(-30);
-            else if (shift) m_mpv->seekRelative(-1);
-            else m_mpv->seekRelative(-5);
-            emit wakeHudRequested();
+        case Qt::Key_Right: {
+            const double dir = (key == Qt::Key_Right) ? 1.0 : -1.0;
+            const double step = ctrl ? (30.0 * dir) : (shift ? (1.0 * dir) : (5.0 * dir));
+            const bool exact = shift && !ctrl;
+            if (ke->isAutoRepeat()) {
+                // Swallow slow OS auto-repeat events while our 40Hz mpv-style repeat timer drives seeking
+                if (m_holdSeekKey == key) return true;
+            }
+            startHoldSeek(key, step, exact);
             return true;
-        case Qt::Key_Right:
-            if (ctrl) m_mpv->seekRelative(30);
-            else if (shift) m_mpv->seekRelative(1);
-            else m_mpv->seekRelative(5);
-            emit wakeHudRequested();
-            return true;
+        }
         case Qt::Key_J:
             if (noCtrlAlt) {
-                m_mpv->seekRelative(-10);
-                emit wakeHudRequested();
+                if (ke->isAutoRepeat() && m_holdSeekKey == key) return true;
+                startHoldSeek(key, -10.0, false);
                 return true;
             }
             break;
         case Qt::Key_L:
             if (noCtrlAlt) {
-                m_mpv->seekRelative(10);
-                emit wakeHudRequested();
+                if (ke->isAutoRepeat() && m_holdSeekKey == key) return true;
+                startHoldSeek(key, 10.0, false);
                 return true;
             }
             break;
@@ -508,6 +528,50 @@ protected:
     }
 
 private:
+    void startHoldSeek(int key, double step, bool exact)
+    {
+        stopHoldSeek();
+        if (!m_mpv || !m_mpv->hasMedia()) return;
+        m_holdSeekKey = key;
+        m_holdSeekStep = step;
+        m_holdSeekExact = exact;
+        m_holdSeekAccum = step;
+        m_holdToastTimer.restart();
+        m_mpv->seekRelativeAdvanced(step, exact, !exact, true);
+        emit wakeHudRequested();
+        m_seekRepeatDelay.start();
+    }
+
+    void fireHoldSeekTick()
+    {
+        if (m_holdSeekKey == 0 || !m_mpv || !m_mpv->hasMedia() || !m_window || !m_window->isActive()) {
+            stopHoldSeek();
+            return;
+        }
+        m_holdSeekAccum += m_holdSeekStep;
+        const bool updateUi = m_holdToastTimer.elapsed() >= 110;
+        if (updateUi) {
+            m_holdToastTimer.restart();
+            const qint64 total = qRound64(m_holdSeekAccum);
+            const QString sign = total >= 0 ? QStringLiteral("+") : QStringLiteral("");
+            m_mpv->seekRelativeAdvanced(m_holdSeekStep, m_holdSeekExact, !m_holdSeekExact,
+                                        true, QStringLiteral("%1%2s").arg(sign).arg(total));
+            emit wakeHudRequested();
+        } else {
+            m_mpv->seekRelativeAdvanced(m_holdSeekStep, m_holdSeekExact, !m_holdSeekExact, false);
+        }
+    }
+
+    void stopHoldSeek()
+    {
+        m_seekRepeatDelay.stop();
+        m_seekRepeatTick.stop();
+        m_holdSeekKey = 0;
+        m_holdSeekStep = 0.0;
+        m_holdSeekAccum = 0.0;
+        m_holdSeekExact = false;
+    }
+
     void applyBlur(QWindow *win)
     {
 #ifdef MPV_HAS_KWINDOWEFFECTS
@@ -573,6 +637,13 @@ private:
     bool m_blurEnabled = true;
     int m_blurRadius = 16;
     bool m_blurDark = true;
+    QTimer m_seekRepeatDelay;
+    QTimer m_seekRepeatTick;
+    QElapsedTimer m_holdToastTimer;
+    int m_holdSeekKey = 0;
+    double m_holdSeekStep = 0.0;
+    double m_holdSeekAccum = 0.0;
+    bool m_holdSeekExact = false;
 #ifdef Q_OS_WIN
     bool m_winStylePatched = false;
 #endif

@@ -175,6 +175,8 @@ public:
     Q_INVOKABLE void stop();
     Q_INVOKABLE void seekAbsolute(double seconds);
     Q_INVOKABLE void seekRelative(double seconds);
+    void seekRelativeAdvanced(double seconds, bool exact, bool keyframesOnly,
+                              bool showToast, const QString &toastOverride = {});
     Q_INVOKABLE void frameStep();
     Q_INVOKABLE void frameBackStep();
     Q_INVOKABLE void next();
