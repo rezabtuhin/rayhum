@@ -366,6 +366,7 @@ SmoothScrollView {
                                     anchors.fill: parent
                                     source: modelData.thumbUrl || ""
                                     sourceSize.width: 128
+                                    sourceSize.height: 128
                                     fillMode: Image.PreserveAspectCrop
                                     asynchronous: true
                                     smooth: true

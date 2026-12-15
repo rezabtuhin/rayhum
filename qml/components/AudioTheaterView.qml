@@ -669,6 +669,7 @@ Item {
                                             anchors.fill: parent
                                             source: mediaLib.thumbUrl(modelData.path)
                                             sourceSize.width: 128
+                                            sourceSize.height: 128
                                             fillMode: Image.PreserveAspectCrop
                                             asynchronous: true
                                             cache: true

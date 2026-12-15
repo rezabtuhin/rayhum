@@ -1985,6 +1985,7 @@ SmoothScrollView {
                                                 anchors.fill: parent
                                                 source: modelData.thumbUrl
                                                 sourceSize.width: 128
+                                                sourceSize.height: 128
                                                 fillMode: Image.PreserveAspectCrop
                                                 asynchronous: true
                                                 cache: true
@@ -2299,6 +2300,7 @@ SmoothScrollView {
                                             ? mediaVisuals.artistAvatarUrl(modelData.artist, modelData.thumbUrl)
                                             : modelData.thumbUrl
                                         sourceSize.width: 128
+                                        sourceSize.height: 128
                                         fillMode: Image.PreserveAspectCrop
                                         verticalAlignment: (implicitWidth > 0 && implicitHeight > implicitWidth * 1.15)
                                             ? Image.AlignTop : Image.AlignVCenter

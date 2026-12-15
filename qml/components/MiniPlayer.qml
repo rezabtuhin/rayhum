@@ -122,9 +122,10 @@ Item {
                     Image {
                         id: miniCoverImg
                         anchors.fill: parent
-                        visible: !mpv.hasVideo
+                        visible: !mpv.hasVideo && status === Image.Ready && implicitWidth > 0
                         source: mediaLib.thumbUrl(mpv.currentPath)
                         sourceSize.width: 160
+                        sourceSize.height: 160
                         fillMode: Image.PreserveAspectCrop
                         asynchronous: true
                         smooth: true
@@ -133,7 +134,7 @@ Item {
 
                     IconGlyph {
                         anchors.centerIn: parent
-                        visible: !mpv.hasVideo && miniCoverImg.status !== Image.Ready
+                        visible: !mpv.hasVideo && (miniCoverImg.status !== Image.Ready || miniCoverImg.implicitWidth <= 0)
                         name: "music"
                         width: 24
                         height: 24

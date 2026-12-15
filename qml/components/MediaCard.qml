@@ -92,7 +92,7 @@ Item {
                     cache: true
                     smooth: true
                     mipmap: true
-                    visible: status === Image.Ready
+                    visible: status === Image.Ready && implicitWidth > 0
                     scale: root.hovered ? 1.032 : 1.0
                     Behavior on scale { NumberAnimation { duration: Theme.animNormal; easing.type: Easing.OutCubic } }
                 }
@@ -100,7 +100,7 @@ Item {
                 // Fallback glyph when thumbnail hasn't generated or folder is empty
                 Item {
                     anchors.fill: parent
-                    visible: img.status !== Image.Ready
+                    visible: img.status !== Image.Ready || img.implicitWidth <= 0
                     IconGlyph {
                         anchors.centerIn: parent
                         name: root.isFolder ? "folder" : (root.square ? "music" : "videos")

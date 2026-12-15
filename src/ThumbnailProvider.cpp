@@ -50,6 +50,23 @@ QString findSiblingCover(const QString &filePath)
     return {};
 }
 
+QImage scaleRequestedImage(const QImage &img, const QSize &requestedSize)
+{
+    if (img.isNull()) return img;
+    const int rw = requestedSize.width();
+    const int rh = requestedSize.height();
+    if (rw > 0 && rh > 0) {
+        return img.scaled(rw, rh, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+    }
+    if (rw > 0) {
+        return img.scaledToWidth(rw, Qt::SmoothTransformation);
+    }
+    if (rh > 0) {
+        return img.scaledToHeight(rh, Qt::SmoothTransformation);
+    }
+    return img;
+}
+
 class ThumbResponse : public QQuickImageResponse {
 public:
     ThumbResponse(const QString &id, const QSize &requestedSize,
@@ -100,19 +117,14 @@ private:
 
         if (QFileInfo::exists(cachedFile)) {
             m_image.load(cachedFile);
-            if (!m_image.isNull() && requestedSize.isValid()) {
-                m_image = m_image.scaled(requestedSize, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
-            }
+            m_image = scaleRequestedImage(m_image, requestedSize);
             emit finished();
             return;
         }
 
         const QString ext = fi.suffix().toLower();
         if (mode == ThumbnailProvider::CardThumb && isAudioExt(ext)) {
-            m_image = ThumbnailProvider::loadOrExtractAudioCover(filePath);
-            if (!m_image.isNull() && requestedSize.isValid()) {
-                m_image = m_image.scaled(requestedSize, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
-            }
+            m_image = scaleRequestedImage(ThumbnailProvider::loadOrExtractAudioCover(filePath), requestedSize);
             emit finished();
             return;
         }
@@ -166,6 +178,7 @@ private:
 
         if (QFileInfo::exists(cachedFile) && QFileInfo(cachedFile).size() > 0) {
             m_image.load(cachedFile);
+            m_image = scaleRequestedImage(m_image, requestedSize);
         } else {
             QFile::remove(cachedFile);
         }

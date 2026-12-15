@@ -710,6 +710,7 @@ Item {
                                             anchors.fill: parent
                                             source: (!rowWrap.isSep && rowWrap.item.thumbUrl) ? rowWrap.item.thumbUrl : ""
                                             sourceSize.width: 64
+                                            sourceSize.height: 64
                                             fillMode: Image.PreserveAspectCrop
                                             asynchronous: true
                                             cache: true
