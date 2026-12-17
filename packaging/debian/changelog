@@ -1,3 +1,10 @@
+rayhum (1.0.2-1) plucky; urgency=medium
+
+  * Fix startup race where opening a video or audio file from the file manager
+    exited Video/Audio Theater back to the Home screen.
+
+ -- Rayhum Contributors <rayhum@example.com>  Thu, 17 Dec 2026 23:59:00 +0600
+
 rayhum (1.0.1-1) plucky; urgency=medium
 
   * Eliminate video startup lag, add zero-FBO OpenGL rounded corners, lazy-load

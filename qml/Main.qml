@@ -442,10 +442,15 @@ Window {
             }
         }
         function onHasMediaChanged() {
-            if (!mpv.hasMedia && appWindow.theaterMode) {
+            if (!mpv.hasMedia && mpv.idleActive && appWindow.theaterMode) {
                 appWindow.leaveTheater()
             }
             appWindow.scheduleLyricsSync()
+        }
+        function onIdleActiveChanged() {
+            if (mpv.idleActive && !mpv.hasMedia && appWindow.theaterMode && appWindow.startupLoaded) {
+                appWindow.leaveTheater()
+            }
         }
         function onHasVideoChanged() {
             if (mpv.hasMedia && !mpv.hasVideo) {

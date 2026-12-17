@@ -37,6 +37,11 @@
   </provides>
   <content_rating type="oars-1.1" />
   <releases>
+    <release version="1.0.2" date="2026-12-17">
+      <description>
+        <p>Fix a startup signal race so opening video or audio files directly from your file manager stays in Video or Audio Theater instead of returning to Home.</p>
+      </description>
+    </release>
     <release version="1.0.1" date="2026-12-15">
       <description>
         <p>Eliminate video startup lag, add zero-FBO rounded corners, lazy-load modals and panels, and significantly reduce RAM and seekbar preview CPU usage.</p>

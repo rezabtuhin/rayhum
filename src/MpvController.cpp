@@ -239,6 +239,15 @@ void MpvController::setResumeEnabled(bool enabled)
     m_resumeEnabled = enabled;
 }
 
+void MpvController::syncHasMedia()
+{
+    const bool now = hasMedia();
+    if (m_lastHasMedia != now) {
+        m_lastHasMedia = now;
+        emit hasMediaChanged();
+    }
+}
+
 void MpvController::onMpvWakeup(void *ctx)
 {
     auto *self = static_cast<MpvController *>(ctx);
@@ -293,7 +302,7 @@ void MpvController::processMpvEvents()
             m_playCountedForTrack = false;
             m_lastEmittedPosition = -1.0;
             m_posEmitTimer.restart();
-            emit hasMediaChanged();
+            syncHasMedia();
             emit positionChanged();
             emitProgressCheckpoint();
             emitSessionQueueNow();
@@ -342,7 +351,7 @@ void MpvController::handlePropertyChange(uint64_t propId, mpv_event_property *pr
                     emit positionChanged();
                 }
                 emit idleActiveChanged();
-                emit hasMediaChanged();
+                syncHasMedia();
             }
         }
         break;
@@ -476,17 +485,19 @@ void MpvController::handlePropertyChange(uint64_t propId, mpv_event_property *pr
                 clearTransientMetadata();
                 m_currentPath = val;
                 emit currentPathChanged();
-                emit hasMediaChanged();
+                syncHasMedia();
             }
         } else if (prop->format == MPV_FORMAT_NONE) {
             if (m_fileLoaded) {
                 flushPlaybackState();
                 m_fileLoaded = false;
             }
-            clearTransientMetadata();
-            m_currentPath.clear();
-            emit currentPathChanged();
-            emit hasMediaChanged();
+            if (!m_currentPath.isEmpty()) {
+                clearTransientMetadata();
+                m_currentPath.clear();
+                emit currentPathChanged();
+            }
+            syncHasMedia();
         }
         break;
     case PROP_TRACK_LIST:
@@ -1612,6 +1623,7 @@ void MpvController::openFile(const QString &path, bool append, double startPos)
                     if (m_currentPath != cleanKey) {
                         m_currentPath = cleanKey;
                         emit currentPathChanged();
+                        syncHasMedia();
                     }
                     loadQueueAroundIndex(validQueue, targetIdx, startPos);
                     if (!savedLoop.isEmpty()) {
@@ -1685,6 +1697,7 @@ void MpvController::openFiles(const QStringList &paths, int startIndex, bool app
         if (m_currentPath != targetKey) {
             m_currentPath = targetKey;
             emit currentPathChanged();
+            syncHasMedia();
         }
         loadQueueAroundIndex(cleanPaths, targetIdx, 0.0);
         setPaused(false);
@@ -1791,7 +1804,7 @@ void MpvController::handleFileDeleted(const QString &path)
         emit hasVideoChanged();
         emit hasAudioChanged();
         emit idleActiveChanged();
-        emit hasMediaChanged();
+        syncHasMedia();
         return;
     }
 
@@ -1915,6 +1928,7 @@ void MpvController::playPlaylistIndex(int index)
     if (!nextPath.isEmpty() && m_currentPath != nextPath) {
         m_currentPath = nextPath;
         emit currentPathChanged();
+        syncHasMedia();
     }
 
     int64_t val = index;
@@ -2034,8 +2048,8 @@ bool MpvController::restoreLastSession()
     }
     if (wasIdle) {
         emit idleActiveChanged();
-        emit hasMediaChanged();
     }
+    syncHasMedia();
     if (startPos > 0.0) {
         m_position = startPos;
         emit positionChanged();

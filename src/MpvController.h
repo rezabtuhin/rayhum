@@ -298,6 +298,7 @@ private:
     void savePlaybackStateNow(bool queryLiveTime = false);
     void emitProgressNow();
     void emitProgressCheckpoint();
+    void syncHasMedia();
     static QVariant nodeToVariant(const mpv_node *node);
 
     mpv_handle *m_mpv = nullptr;
@@ -313,6 +314,7 @@ private:
 
     bool m_paused = false;
     bool m_idleActive = true;
+    bool m_lastHasMedia = false;
     bool m_hasVideo = false;
     bool m_hasAudio = false;
     bool m_pausedForCache = false;
