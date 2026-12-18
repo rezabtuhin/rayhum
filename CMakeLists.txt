@@ -133,6 +133,8 @@ qt_add_executable(rayhum
     src/HeroVideoPlayer.cpp
     src/SeekPreviewItem.h
     src/SeekPreviewItem.cpp
+    src/AudioSignalPath.h
+    src/AudioSignalPath.cpp
     src/AudioWaveformItem.h
     src/AudioWaveformItem.cpp
     src/LyricsManager.h
@@ -173,6 +175,7 @@ qt_add_qml_module(rayhum
         qml/components/MiniPlayer.qml
         qml/components/MediaCard.qml
         qml/components/HeroSlideshow.qml
+        qml/components/AudioSignalPath.qml
         qml/components/AudioTheaterView.qml
         qml/components/LyricsPanel.qml
         qml/components/PlayerHud.qml
@@ -277,4 +280,22 @@ elseif(WIN32)
     install(FILES LICENSE THIRD_PARTY_NOTICES.md
         DESTINATION "LICENSES"
     )
+endif()
+
+# Optional deterministic unit tests (disabled by default so normal packaging has no Qt6Test dependency)
+option(RAYHUM_BUILD_TESTS "Build deterministic unit tests" OFF)
+if(RAYHUM_BUILD_TESTS)
+    find_package(Qt6 QUIET COMPONENTS Test)
+    if(Qt6Test_FOUND)
+        enable_testing()
+        add_executable(test_audio_signal_path
+            tests/test_audio_signal_path.cpp
+            src/AudioSignalPath.cpp
+        )
+        target_include_directories(test_audio_signal_path PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+        target_link_libraries(test_audio_signal_path PRIVATE Qt6::Core Qt6::Test)
+        add_test(NAME test_audio_signal_path COMMAND test_audio_signal_path)
+    else()
+        message(WARNING "RAYHUM_BUILD_TESTS=ON but Qt6::Test was not found; skipping unit tests.")
+    endif()
 endif()

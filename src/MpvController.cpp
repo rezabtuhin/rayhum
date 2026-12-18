@@ -4,10 +4,12 @@
 #include <QFileInfo>
 #include <QHash>
 #include <QMetaObject>
+#include <QPointer>
 #include <QSet>
 #include <QStandardPaths>
 #include <QTransform>
 #include <QUrl>
+#include <QtConcurrent>
 #include <QtMath>
 #include <cstring>
 
@@ -61,7 +63,19 @@ enum PropId : uint64_t {
     PROP_VID,
     PROP_AID,
     PROP_SID,
-    PROP_SECONDARY_SID
+    PROP_SECONDARY_SID,
+    PROP_AUDIO_PARAMS,
+    PROP_AUDIO_OUT_PARAMS,
+    PROP_CURRENT_AO,
+    PROP_AUDIO_DEVICE,
+    PROP_AUDIO_DEVICE_LIST,
+    PROP_REPLAYGAIN,
+    PROP_PITCH_CORRECTION,
+    PROP_AF,
+    PROP_FILE_FORMAT,
+    PROP_DEMUXER_VIA_NETWORK,
+    PROP_SEEKABLE,
+    PROP_PARTIALLY_SEEKABLE
 };
 
 QString normalizeMediaPath(const QString &input) {
@@ -193,6 +207,18 @@ MpvController::MpvController(double initialVolume, bool initialMuted, QObject *p
     mpv_observe_property(m_mpv, PROP_AID, "aid", MPV_FORMAT_INT64);
     mpv_observe_property(m_mpv, PROP_SID, "sid", MPV_FORMAT_INT64);
     mpv_observe_property(m_mpv, PROP_SECONDARY_SID, "secondary-sid", MPV_FORMAT_INT64);
+    mpv_observe_property(m_mpv, PROP_AUDIO_PARAMS, "audio-params", MPV_FORMAT_NODE);
+    mpv_observe_property(m_mpv, PROP_AUDIO_OUT_PARAMS, "audio-out-params", MPV_FORMAT_NODE);
+    mpv_observe_property(m_mpv, PROP_CURRENT_AO, "current-ao", MPV_FORMAT_STRING);
+    mpv_observe_property(m_mpv, PROP_AUDIO_DEVICE, "audio-device", MPV_FORMAT_STRING);
+    mpv_observe_property(m_mpv, PROP_AUDIO_DEVICE_LIST, "audio-device-list", MPV_FORMAT_NODE);
+    mpv_observe_property(m_mpv, PROP_REPLAYGAIN, "replaygain", MPV_FORMAT_STRING);
+    mpv_observe_property(m_mpv, PROP_PITCH_CORRECTION, "audio-pitch-correction", MPV_FORMAT_FLAG);
+    mpv_observe_property(m_mpv, PROP_AF, "af", MPV_FORMAT_NODE);
+    mpv_observe_property(m_mpv, PROP_FILE_FORMAT, "file-format", MPV_FORMAT_STRING);
+    mpv_observe_property(m_mpv, PROP_DEMUXER_VIA_NETWORK, "demuxer-via-network", MPV_FORMAT_FLAG);
+    mpv_observe_property(m_mpv, PROP_SEEKABLE, "seekable", MPV_FORMAT_FLAG);
+    mpv_observe_property(m_mpv, PROP_PARTIALLY_SEEKABLE, "partially-seekable", MPV_FORMAT_FLAG);
 
     mpv_hook_add(m_mpv, HOOK_ON_LOAD, "on_load", 50);
     mpv_hook_add(m_mpv, HOOK_ON_PRELOADED, "on_preloaded", 50);
@@ -211,6 +237,22 @@ MpvController::MpvController(double initialVolume, bool initialMuted, QObject *p
         if (m_paused && m_fileLoaded && !m_restoringFile) {
             emitProgressCheckpoint();
         }
+    });
+
+    m_signalObs.idleActive = m_idleActive;
+    m_signalObs.volume = m_volume;
+    m_signalObs.muted = m_muted;
+    m_signalObs.speed = m_speed;
+    m_audioSignalPath = Rayhum::SignalPath::buildViewModel(m_signalObs);
+
+    m_signalCheckTimer.setSingleShot(true);
+    m_signalCheckTimer.setInterval(1200);
+    connect(&m_signalCheckTimer, &QTimer::timeout, this, [this]() {
+        if (!m_mpv || !m_signalObs.fileLoaded || m_signalObs.idleActive) return;
+        readSignalPathOutputProperties();
+        m_signalObs.outputCheckTimedOut = true;
+        rebuildSignalPath();
+        scheduleAsyncFlacPrecisionIfNeeded();
     });
 }
 
@@ -246,6 +288,255 @@ void MpvController::syncHasMedia()
         m_lastHasMedia = now;
         emit hasMediaChanged();
     }
+}
+
+void MpvController::invalidateSignalPath(bool loadFailed)
+{
+    m_signalCheckTimer.stop();
+    m_flacProbeInFlightGen = 0;
+    m_flacProbeInFlightStreamId = 0;
+    ++m_signalLoadGen;
+    m_signalObs.resetForNewLoad(m_signalLoadGen);
+    m_signalObs.idleActive = m_idleActive;
+    m_signalObs.fileLoadFailed = loadFailed;
+    rebuildSignalPath();
+}
+
+void MpvController::readSignalPathOutputProperties()
+{
+    if (!m_mpv) return;
+    mpv_node node{};
+    if (mpv_get_property(m_mpv, "audio-params", MPV_FORMAT_NODE, &node) >= 0) {
+        m_signalObs.decoder = Rayhum::SignalPath::parseAudioParamsVariant(nodeToVariant(&node));
+        mpv_free_node_contents(&node);
+    } else {
+        m_signalObs.decoder = {};
+    }
+    if (mpv_get_property(m_mpv, "audio-out-params", MPV_FORMAT_NODE, &node) >= 0) {
+        m_signalObs.output = Rayhum::SignalPath::parseAudioParamsVariant(nodeToVariant(&node));
+        mpv_free_node_contents(&node);
+    } else {
+        m_signalObs.output = {};
+    }
+    if (char *ao = mpv_get_property_string(m_mpv, "current-ao")) {
+        m_signalObs.currentAo = QString::fromUtf8(ao).trimmed();
+        mpv_free(ao);
+    } else {
+        m_signalObs.currentAo.clear();
+    }
+}
+
+void MpvController::refreshSignalPathFromMpv(bool includeCoreState)
+{
+    if (!m_mpv) return;
+
+    int flagVal = 0;
+    double dVal = 0.0;
+    int64_t iVal = 0;
+
+    if (mpv_get_property(m_mpv, "idle-active", MPV_FORMAT_FLAG, &flagVal) >= 0) {
+        const bool idle = (flagVal != 0);
+        if (includeCoreState && m_idleActive != idle) {
+            m_idleActive = idle;
+            emit idleActiveChanged();
+        }
+        m_signalObs.idleActive = idle;
+    } else {
+        m_signalObs.idleActive = m_idleActive;
+    }
+
+    if (includeCoreState) {
+        if (char *p = mpv_get_property_string(m_mpv, "path")) {
+            const QString val = QString::fromUtf8(p);
+            mpv_free(p);
+            if (m_currentPath != val) {
+                m_currentPath = val;
+                emit currentPathChanged();
+            }
+        } else if (!m_currentPath.isEmpty()) {
+            m_currentPath.clear();
+            emit currentPathChanged();
+        }
+        mpv_node trackNode{};
+        if (mpv_get_property(m_mpv, "track-list", MPV_FORMAT_NODE, &trackNode) >= 0) {
+            updateTracksFromNode(&trackNode);
+            mpv_free_node_contents(&trackNode);
+        }
+        m_currentAudioId = (mpv_get_property(m_mpv, "aid", MPV_FORMAT_INT64, &iVal) >= 0) ? static_cast<int>(iVal) : 0;
+        m_currentVideoId = (mpv_get_property(m_mpv, "vid", MPV_FORMAT_INT64, &iVal) >= 0) ? static_cast<int>(iVal) : 0;
+        if (mpv_get_property(m_mpv, "speed", MPV_FORMAT_DOUBLE, &dVal) >= 0) m_speed = dVal;
+        if (mpv_get_property(m_mpv, "volume", MPV_FORMAT_DOUBLE, &dVal) >= 0) m_volume = dVal;
+        if (mpv_get_property(m_mpv, "mute", MPV_FORMAT_FLAG, &flagVal) >= 0) m_muted = (flagVal != 0);
+        if (mpv_get_property(m_mpv, "duration", MPV_FORMAT_DOUBLE, &dVal) >= 0) m_duration = dVal;
+        if (char *ac = mpv_get_property_string(m_mpv, "audio-codec-name")) {
+            m_audioCodec = QString::fromUtf8(ac);
+            mpv_free(ac);
+        } else {
+            m_audioCodec.clear();
+        }
+        if (mpv_get_property(m_mpv, "audio-bitrate", MPV_FORMAT_DOUBLE, &dVal) >= 0 && dVal > 500.0) {
+            m_audioBitrateKbps = static_cast<int>(qRound(dVal / 1000.0));
+        }
+        syncHasMedia();
+    }
+
+    const QString normPath = normalizeMediaPath(m_currentPath);
+    m_signalObs.pathKnown = !normPath.isEmpty();
+    m_signalObs.path = normPath;
+    m_signalObs.pathIsLocalFile = Rayhum::SignalPath::isLocalMediaPath(normPath);
+    m_signalObs.selectedAudioId = m_currentAudioId;
+    m_signalObs.selectedVideoId = m_currentVideoId;
+    m_signalObs.audioCodecName = m_audioCodec;
+    m_signalObs.audioBitrateKbps = m_audioBitrateKbps;
+    m_signalObs.durationSec = m_duration;
+    m_signalObs.speed = m_speed;
+    m_signalObs.volume = m_volume;
+    m_signalObs.muted = m_muted;
+
+    if (char *ff = mpv_get_property_string(m_mpv, "file-format")) {
+        m_signalObs.fileFormat = QString::fromUtf8(ff).trimmed();
+        mpv_free(ff);
+    } else {
+        m_signalObs.fileFormat.clear();
+    }
+    if (mpv_get_property(m_mpv, "demuxer-via-network", MPV_FORMAT_FLAG, &flagVal) >= 0) {
+        m_signalObs.viaNetwork = (flagVal != 0);
+    } else {
+        m_signalObs.viaNetwork.reset();
+    }
+    if (mpv_get_property(m_mpv, "seekable", MPV_FORMAT_FLAG, &flagVal) >= 0) {
+        m_signalObs.seekable = (flagVal != 0);
+    } else {
+        m_signalObs.seekable.reset();
+    }
+    if (mpv_get_property(m_mpv, "partially-seekable", MPV_FORMAT_FLAG, &flagVal) >= 0) {
+        m_signalObs.partiallySeekable = (flagVal != 0);
+    } else {
+        m_signalObs.partiallySeekable.reset();
+    }
+    if (char *rg = mpv_get_property_string(m_mpv, "replaygain")) {
+        m_signalObs.replayGainMode = QString::fromUtf8(rg).trimmed();
+        mpv_free(rg);
+    } else {
+        m_signalObs.replayGainMode.clear();
+    }
+    if (mpv_get_property(m_mpv, "audio-pitch-correction", MPV_FORMAT_FLAG, &flagVal) >= 0) {
+        m_signalObs.pitchCorrectionKnown = true;
+        m_signalObs.pitchCorrection = (flagVal != 0);
+    } else {
+        m_signalObs.pitchCorrectionKnown = false;
+    }
+
+    mpv_node node{};
+    if (mpv_get_property(m_mpv, "af", MPV_FORMAT_NODE, &node) >= 0) {
+        m_signalObs.filtersKnown = true;
+        m_signalObs.filters = Rayhum::SignalPath::parseFiltersVariant(nodeToVariant(&node));
+        mpv_free_node_contents(&node);
+    } else {
+        m_signalObs.filtersKnown = false;
+        m_signalObs.filters.clear();
+    }
+    if (char *dev = mpv_get_property_string(m_mpv, "audio-device")) {
+        m_signalObs.audioDevicePref = QString::fromUtf8(dev).trimmed();
+        mpv_free(dev);
+    } else {
+        m_signalObs.audioDevicePref.clear();
+    }
+    if (mpv_get_property(m_mpv, "audio-device-list", MPV_FORMAT_NODE, &node) >= 0) {
+        m_signalObs.deviceList = Rayhum::SignalPath::parseDeviceListVariant(nodeToVariant(&node));
+        mpv_free_node_contents(&node);
+    }
+
+    readSignalPathOutputProperties();
+
+    if (includeCoreState) {
+        m_signalObs.fileLoaded = !m_signalObs.idleActive
+            && m_signalObs.pathKnown
+            && m_signalObs.tracksKnown
+            && !m_signalObs.fileFormat.isEmpty();
+    } else {
+        m_signalObs.fileLoaded = m_fileLoaded && !m_signalObs.idleActive;
+    }
+
+    m_signalObs.outputCheckTimedOut = false;
+    const bool hasCompleteOutput = m_signalObs.decoder.valid && m_signalObs.decoder.sampleRate > 0
+        && m_signalObs.output.valid && m_signalObs.output.sampleRate > 0
+        && !m_signalObs.currentAo.isEmpty();
+    if (m_signalObs.fileLoaded && !m_signalObs.idleActive && !hasCompleteOutput) {
+        m_signalCheckTimer.start();
+    } else {
+        m_signalCheckTimer.stop();
+    }
+
+    rebuildSignalPath();
+    scheduleAsyncFlacPrecisionIfNeeded();
+}
+
+void MpvController::rebuildSignalPath()
+{
+    const Rayhum::SignalPath::EligibilityResult elig = Rayhum::SignalPath::classifyEligibility(m_signalObs);
+    if (!elig.eligible && !m_lastSignalEligible) {
+        return;
+    }
+    QVariantMap next = Rayhum::SignalPath::buildViewModel(m_signalObs);
+    if (elig.eligible && m_signalObs.decoder.valid && m_signalObs.decoder.sampleRate > 0
+        && m_signalObs.output.valid && m_signalObs.output.sampleRate > 0
+        && !m_signalObs.currentAo.isEmpty()) {
+        m_signalCheckTimer.stop();
+    }
+    m_lastSignalEligible = elig.eligible;
+    if (next != m_audioSignalPath) {
+        m_audioSignalPath = std::move(next);
+        emit audioSignalPathChanged();
+    }
+}
+
+void MpvController::scheduleAsyncFlacPrecisionIfNeeded()
+{
+    const Rayhum::SignalPath::EligibilityResult elig = Rayhum::SignalPath::classifyEligibility(m_signalObs);
+    if (!elig.eligible || elig.selectedAudioIndex < 0 || elig.selectedAudioIndex >= m_signalObs.tracks.size()) {
+        return;
+    }
+    const Rayhum::SignalPath::TrackFact &track = m_signalObs.tracks[elig.selectedAudioIndex];
+    if (track.external || track.codec.trimmed().toLower() != QLatin1String("flac")) {
+        return;
+    }
+    bool isNativeFlac = false;
+    for (const QString &part : m_signalObs.fileFormat.toLower().split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+        if (part.trimmed() == QLatin1String("flac")) {
+            isNativeFlac = true;
+            break;
+        }
+    }
+    if (!isNativeFlac) return;
+    if (m_signalObs.verifiedSourceBitDepth > 0
+        && m_signalObs.verifiedSourceGen == m_signalObs.loadGeneration
+        && m_signalObs.verifiedSourceStreamId == track.id
+        && m_signalObs.verifiedSourcePath == m_signalObs.path) {
+        return;
+    }
+    const uint64_t gen = m_signalObs.loadGeneration;
+    const int streamId = track.id;
+    if (m_flacProbeInFlightGen == gen && m_flacProbeInFlightStreamId == streamId) {
+        return;
+    }
+    m_flacProbeInFlightGen = gen;
+    m_flacProbeInFlightStreamId = streamId;
+
+    const QString pathCopy = m_signalObs.path;
+    const QPointer<MpvController> self(this);
+    (void)QtConcurrent::run([self, gen, streamId, pathCopy]() {
+        const Rayhum::SignalPath::FlacStreamInfo info = Rayhum::SignalPath::readFlacStreamInfoFromFile(pathCopy);
+        QMetaObject::invokeMethod(self, [self, gen, streamId, pathCopy, info]() {
+            if (!self) return;
+            if (!info.valid) return;
+            if (self->m_signalObs.applyVerifiedSourcePrecision(gen, streamId, pathCopy,
+                                                               info.bitsPerSample, false,
+                                                               info.sampleRate, info.channels)) {
+                self->rebuildSignalPath();
+            }
+        }, Qt::QueuedConnection);
+    });
 }
 
 void MpvController::onMpvWakeup(void *ctx)
@@ -288,6 +579,7 @@ void MpvController::processMpvEvents()
             m_restoringFile = true;
             m_position = 0.0;
             clearTransientMetadata();
+            invalidateSignalPath(false);
             emit positionChanged();
             emit fileStarted(m_currentPath);
             break;
@@ -302,18 +594,34 @@ void MpvController::processMpvEvents()
             m_playCountedForTrack = false;
             m_lastEmittedPosition = -1.0;
             m_posEmitTimer.restart();
+            refreshSignalPathFromMpv(false);
             syncHasMedia();
             emit positionChanged();
             emitProgressCheckpoint();
             emitSessionQueueNow();
             break;
-        case MPV_EVENT_END_FILE:
+        case MPV_EVENT_END_FILE: {
+            const auto *ef = static_cast<const mpv_event_end_file *>(ev->data);
+            const bool failed = ef && (ef->reason == MPV_END_FILE_REASON_ERROR);
             flushPlaybackState();
             m_fileLoaded = false;
             m_restoringFile = false;
             m_playCountAccumSec = 0.0;
             m_playCountLastPos = -1.0;
             m_playCountedForTrack = false;
+            invalidateSignalPath(failed);
+            break;
+        }
+        case MPV_EVENT_AUDIO_RECONFIG:
+            m_signalObs.clearOutputFields();
+            if (m_signalObs.fileLoaded && !m_signalObs.idleActive) {
+                m_signalCheckTimer.start();
+            }
+            rebuildSignalPath();
+            break;
+        case MPV_EVENT_QUEUE_OVERFLOW:
+            invalidateSignalPath(false);
+            refreshSignalPathFromMpv(true);
             break;
         default:
             break;
@@ -345,10 +653,17 @@ void MpvController::handlePropertyChange(uint64_t propId, mpv_event_property *pr
             bool val = *static_cast<int *>(prop->data) != 0;
             if (m_idleActive != val) {
                 m_idleActive = val;
+                m_signalObs.idleActive = val;
                 if (m_idleActive) {
                     m_fileLoaded = false;
                     m_position = 0.0;
+                    m_signalObs.pathKnown = false;
+                    m_signalObs.path.clear();
+                    m_signalObs.pathIsLocalFile = false;
+                    invalidateSignalPath(false);
                     emit positionChanged();
+                } else {
+                    rebuildSignalPath();
                 }
                 emit idleActiveChanged();
                 syncHasMedia();
@@ -427,7 +742,9 @@ void MpvController::handlePropertyChange(uint64_t propId, mpv_event_property *pr
             double val = *static_cast<double *>(prop->data);
             if (!qFuzzyCompare(m_volume, val)) {
                 m_volume = val;
+                m_signalObs.volume = val;
                 emit volumeChanged();
+                rebuildSignalPath();
             }
         }
         break;
@@ -436,7 +753,9 @@ void MpvController::handlePropertyChange(uint64_t propId, mpv_event_property *pr
             bool val = *static_cast<int *>(prop->data) != 0;
             if (m_muted != val) {
                 m_muted = val;
+                m_signalObs.muted = val;
                 emit mutedChanged();
+                rebuildSignalPath();
             }
         }
         break;
@@ -445,7 +764,9 @@ void MpvController::handlePropertyChange(uint64_t propId, mpv_event_property *pr
             double val = *static_cast<double *>(prop->data);
             if (!qFuzzyCompare(m_speed, val)) {
                 m_speed = val;
+                m_signalObs.speed = val;
                 emit speedChanged();
+                rebuildSignalPath();
             }
         }
         break;
@@ -484,8 +805,14 @@ void MpvController::handlePropertyChange(uint64_t propId, mpv_event_property *pr
                 }
                 clearTransientMetadata();
                 m_currentPath = val;
+                const QString normPath = normalizeMediaPath(val);
+                m_signalObs.pathKnown = !normPath.isEmpty();
+                m_signalObs.path = normPath;
+                m_signalObs.pathIsLocalFile = Rayhum::SignalPath::isLocalMediaPath(normPath);
+                m_signalObs.clearVerifiedSourcePrecision();
                 emit currentPathChanged();
                 syncHasMedia();
+                rebuildSignalPath();
             }
         } else if (prop->format == MPV_FORMAT_NONE) {
             if (m_fileLoaded) {
@@ -495,6 +822,10 @@ void MpvController::handlePropertyChange(uint64_t propId, mpv_event_property *pr
             if (!m_currentPath.isEmpty()) {
                 clearTransientMetadata();
                 m_currentPath.clear();
+                m_signalObs.pathKnown = false;
+                m_signalObs.path.clear();
+                m_signalObs.pathIsLocalFile = false;
+                invalidateSignalPath(false);
                 emit currentPathChanged();
             }
             syncHasMedia();
@@ -653,7 +984,9 @@ void MpvController::handlePropertyChange(uint64_t propId, mpv_event_property *pr
     case PROP_AUDIO_CODEC:
         m_audioCodec = (prop->format == MPV_FORMAT_STRING)
             ? QString::fromUtf8(*static_cast<char **>(prop->data)) : QString();
+        m_signalObs.audioCodecName = m_audioCodec;
         emit techInfoChanged();
+        rebuildSignalPath();
         break;
     case PROP_AUDIO_BITRATE:
         if (prop->format == MPV_FORMAT_DOUBLE) {
@@ -662,7 +995,9 @@ void MpvController::handlePropertyChange(uint64_t propId, mpv_event_property *pr
             // Suppress frequent VBR audio-bitrate signal churn during video playback (HUD badge is Audio-only)
             if (kbps > 0 && (m_audioBitrateKbps == 0 || (!m_hasVideo && qAbs(m_audioBitrateKbps - kbps) >= 4))) {
                 m_audioBitrateKbps = kbps;
+                m_signalObs.audioBitrateKbps = kbps;
                 emit techInfoChanged();
+                rebuildSignalPath();
             }
         }
         break;
@@ -685,12 +1020,33 @@ void MpvController::handlePropertyChange(uint64_t propId, mpv_event_property *pr
         break;
     case PROP_VID:
         m_currentVideoId = (prop->format == MPV_FORMAT_INT64) ? static_cast<int>(*static_cast<int64_t *>(prop->data)) : 0;
+        m_signalObs.selectedVideoId = m_currentVideoId;
         emit tracksChanged();
+        rebuildSignalPath();
         break;
-    case PROP_AID:
-        m_currentAudioId = (prop->format == MPV_FORMAT_INT64) ? static_cast<int>(*static_cast<int64_t *>(prop->data)) : 0;
+    case PROP_AID: {
+        const int nextAid = (prop->format == MPV_FORMAT_INT64) ? static_cast<int>(*static_cast<int64_t *>(prop->data)) : 0;
+        const bool aidChanged = (m_currentAudioId != nextAid);
+        m_currentAudioId = nextAid;
+        m_signalObs.selectedAudioId = nextAid;
+        if (aidChanged) {
+            m_signalObs.decoder = {};
+            m_signalObs.clearOutputFields();
+            m_signalObs.clearVerifiedSourcePrecision();
+            m_flacProbeInFlightStreamId = 0;
+            if (m_signalObs.fileLoaded && !m_signalObs.idleActive && nextAid > 0) {
+                m_signalCheckTimer.start();
+            } else {
+                m_signalCheckTimer.stop();
+            }
+        }
         emit tracksChanged();
+        rebuildSignalPath();
+        if (aidChanged) {
+            scheduleAsyncFlacPrecisionIfNeeded();
+        }
         break;
+    }
     case PROP_SID:
         m_currentSubId = (prop->format == MPV_FORMAT_INT64) ? static_cast<int>(*static_cast<int64_t *>(prop->data)) : 0;
         emit tracksChanged();
@@ -698,6 +1054,104 @@ void MpvController::handlePropertyChange(uint64_t propId, mpv_event_property *pr
     case PROP_SECONDARY_SID:
         m_currentSecondarySubId = (prop->format == MPV_FORMAT_INT64) ? static_cast<int>(*static_cast<int64_t *>(prop->data)) : 0;
         emit tracksChanged();
+        break;
+    case PROP_AUDIO_PARAMS:
+        m_signalObs.decoder = (prop->format == MPV_FORMAT_NODE)
+            ? Rayhum::SignalPath::parseAudioParamsVariant(nodeToVariant(static_cast<mpv_node *>(prop->data)))
+            : Rayhum::SignalPath::AudioParamsFact{};
+        rebuildSignalPath();
+        break;
+    case PROP_AUDIO_OUT_PARAMS:
+        m_signalObs.output = (prop->format == MPV_FORMAT_NODE)
+            ? Rayhum::SignalPath::parseAudioParamsVariant(nodeToVariant(static_cast<mpv_node *>(prop->data)))
+            : Rayhum::SignalPath::AudioParamsFact{};
+        if (m_signalObs.output.valid) {
+            // Re-read current-ao when fresh output params arrive (mpv does not re-emit
+            // current-ao when the backend stays the same across an audio-reconfig).
+            if (m_signalObs.currentAo.isEmpty() && m_mpv) {
+                if (char *ao = mpv_get_property_string(m_mpv, "current-ao")) {
+                    m_signalObs.currentAo = QString::fromUtf8(ao).trimmed();
+                    mpv_free(ao);
+                }
+            }
+        } else {
+            m_signalObs.currentAo.clear();
+        }
+        rebuildSignalPath();
+        break;
+    case PROP_CURRENT_AO:
+        m_signalObs.currentAo = (prop->format == MPV_FORMAT_STRING)
+            ? QString::fromUtf8(*static_cast<char **>(prop->data)).trimmed()
+            : QString();
+        rebuildSignalPath();
+        break;
+    case PROP_AUDIO_DEVICE:
+        m_signalObs.audioDevicePref = (prop->format == MPV_FORMAT_STRING)
+            ? QString::fromUtf8(*static_cast<char **>(prop->data)).trimmed()
+            : QString();
+        rebuildSignalPath();
+        break;
+    case PROP_AUDIO_DEVICE_LIST:
+        m_signalObs.deviceList = (prop->format == MPV_FORMAT_NODE)
+            ? Rayhum::SignalPath::parseDeviceListVariant(nodeToVariant(static_cast<mpv_node *>(prop->data)))
+            : QVector<Rayhum::SignalPath::DeviceFact>{};
+        rebuildSignalPath();
+        break;
+    case PROP_REPLAYGAIN:
+        m_signalObs.replayGainMode = (prop->format == MPV_FORMAT_STRING)
+            ? QString::fromUtf8(*static_cast<char **>(prop->data)).trimmed()
+            : QString();
+        rebuildSignalPath();
+        break;
+    case PROP_PITCH_CORRECTION:
+        if (prop->format == MPV_FORMAT_FLAG) {
+            m_signalObs.pitchCorrectionKnown = true;
+            m_signalObs.pitchCorrection = *static_cast<int *>(prop->data) != 0;
+        } else {
+            m_signalObs.pitchCorrectionKnown = false;
+        }
+        rebuildSignalPath();
+        break;
+    case PROP_AF:
+        if (prop->format == MPV_FORMAT_NODE) {
+            m_signalObs.filtersKnown = true;
+            m_signalObs.filters = Rayhum::SignalPath::parseFiltersVariant(nodeToVariant(static_cast<mpv_node *>(prop->data)));
+        } else {
+            m_signalObs.filtersKnown = false;
+            m_signalObs.filters.clear();
+        }
+        rebuildSignalPath();
+        break;
+    case PROP_FILE_FORMAT:
+        m_signalObs.fileFormat = (prop->format == MPV_FORMAT_STRING)
+            ? QString::fromUtf8(*static_cast<char **>(prop->data)).trimmed()
+            : QString();
+        rebuildSignalPath();
+        scheduleAsyncFlacPrecisionIfNeeded();
+        break;
+    case PROP_DEMUXER_VIA_NETWORK:
+        if (prop->format == MPV_FORMAT_FLAG) {
+            m_signalObs.viaNetwork = (*static_cast<int *>(prop->data) != 0);
+        } else {
+            m_signalObs.viaNetwork.reset();
+        }
+        rebuildSignalPath();
+        break;
+    case PROP_SEEKABLE:
+        if (prop->format == MPV_FORMAT_FLAG) {
+            m_signalObs.seekable = (*static_cast<int *>(prop->data) != 0);
+        } else {
+            m_signalObs.seekable.reset();
+        }
+        rebuildSignalPath();
+        break;
+    case PROP_PARTIALLY_SEEKABLE:
+        if (prop->format == MPV_FORMAT_FLAG) {
+            m_signalObs.partiallySeekable = (*static_cast<int *>(prop->data) != 0);
+        } else {
+            m_signalObs.partiallySeekable.reset();
+        }
+        rebuildSignalPath();
         break;
     default:
         break;
@@ -746,11 +1200,13 @@ void MpvController::updateTracksFromNode(const mpv_node *node)
     m_videoTracks.clear();
     m_audioTracks.clear();
     m_subtitleTracks.clear();
+    m_signalObs.tracks.clear();
 
     bool foundRealVideo = false;
     bool foundAudio = false;
 
     const QVariantList list = nodeToVariant(node).toList();
+    m_signalObs.tracks.reserve(list.size());
     for (const QVariant &item : list) {
         QVariantMap t = item.toMap();
         const QString type = t.value(QStringLiteral("type")).toString();
@@ -760,6 +1216,23 @@ void MpvController::updateTracksFromNode(const mpv_node *node)
         const QString codec = t.value(QStringLiteral("codec")).toString();
         const bool selected = t.value(QStringLiteral("selected")).toBool();
         const bool isAlbumArt = t.value(QStringLiteral("albumart")).toBool() || t.value(QStringLiteral("image")).toBool();
+
+        Rayhum::SignalPath::TrackFact fact;
+        fact.id = id;
+        fact.type = type;
+        fact.selected = selected;
+        fact.external = t.value(QStringLiteral("external")).toBool();
+        fact.albumArt = t.value(QStringLiteral("albumart")).toBool(); // strict: do not promote arbitrary image
+        fact.image = t.value(QStringLiteral("image")).toBool();
+        fact.codec = codec;
+        fact.codecDesc = t.value(QStringLiteral("codec-desc")).toString();
+        fact.formatName = t.value(QStringLiteral("format-name")).toString();
+        fact.demuxSampleRate = t.value(QStringLiteral("demux-samplerate")).toInt();
+        fact.demuxChannelCount = t.value(QStringLiteral("demux-channel-count")).toInt();
+        fact.demuxChannels = t.value(QStringLiteral("demux-channels")).toString();
+        fact.demuxBitrate = t.value(QStringLiteral("demux-bitrate")).toLongLong();
+        fact.ffIndex = t.contains(QStringLiteral("ff-index")) ? t.value(QStringLiteral("ff-index")).toInt() : -1;
+        m_signalObs.tracks.append(std::move(fact));
 
         QStringList parts;
         if (!title.isEmpty()) parts << title;
@@ -808,7 +1281,10 @@ void MpvController::updateTracksFromNode(const mpv_node *node)
         m_hasAudio = foundAudio;
         emit hasAudioChanged();
     }
+    m_signalObs.tracksKnown = true;
     emit tracksChanged();
+    rebuildSignalPath();
+    scheduleAsyncFlacPrecisionIfNeeded();
 }
 
 void MpvController::updateChaptersFromNode(const mpv_node *node)
@@ -1578,6 +2054,7 @@ void MpvController::openFile(const QString &path, bool append, double startPos)
         flushPlaybackState();
         m_fileLoaded = false;
         clearTransientMetadata();
+        invalidateSignalPath(false);
         m_allowAudioPositionResume = (startPos <= 0.0);
 
         // When resuming a file/song that belonged to a multi-item queue, restore its full queue!
@@ -1688,6 +2165,7 @@ void MpvController::openFiles(const QStringList &paths, int startIndex, bool app
         m_fileLoaded = false;
         m_allowAudioPositionResume = false;
         clearTransientMetadata();
+        invalidateSignalPath(false);
         if (m_shuffled) {
             m_shuffled = false;
             emit shuffledChanged();
@@ -1790,6 +2268,10 @@ void MpvController::handleFileDeleted(const QString &path)
         m_hasVideo = false;
         m_hasAudio = false;
         m_idleActive = true;
+        m_signalObs.pathKnown = false;
+        m_signalObs.path.clear();
+        m_signalObs.pathIsLocalFile = false;
+        invalidateSignalPath(false);
 
         const char *stopArgs[] = {"stop", nullptr};
         mpv_command(m_mpv, stopArgs);
@@ -1810,6 +2292,7 @@ void MpvController::handleFileDeleted(const QString &path)
 
     if (isCurrent) {
         m_fileLoaded = false;
+        invalidateSignalPath(false);
     }
 
     // Remove matching entries from highest index down so lower indices stay valid
@@ -1930,6 +2413,7 @@ void MpvController::playPlaylistIndex(int index)
         emit currentPathChanged();
         syncHasMedia();
     }
+    invalidateSignalPath(false);
 
     int64_t val = index;
     mpv_set_property(m_mpv, "playlist-pos", MPV_FORMAT_INT64, &val);
@@ -1985,6 +2469,7 @@ void MpvController::stop()
 {
     flushPlaybackState();
     m_fileLoaded = false;
+    invalidateSignalPath(false);
     emit sessionQueueUpdated({}, 0, false, QStringLiteral("off"));
     const char *args[] = {"stop", nullptr};
     mpv_command_async(m_mpv, 0, args);
@@ -2039,6 +2524,7 @@ bool MpvController::restoreLastSession()
     m_fileLoaded = false;
     m_allowAudioPositionResume = true;
     clearTransientMetadata();
+    invalidateSignalPath(false);
 
     const bool wasIdle = m_idleActive;
     m_idleActive = false;

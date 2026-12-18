@@ -136,7 +136,7 @@ Window {
     property string pendingFolderKind: "video"
     property int pendingPlaylistId: -1
     readonly property bool popupDialogOpen: openUrlDialog.opened
-    readonly property bool modalDialogOpen: openUrlDialog.opened || commandPalette.opened || settingsModal.opened || mediaContextMenu.isAnyModalOpen || propertiesModal.opened || screenshotModal.opened || colorPickerModal.opened || fileBrowserModal.opened
+    readonly property bool modalDialogOpen: openUrlDialog.opened || commandPalette.opened || settingsModal.opened || mediaContextMenu.isAnyModalOpen || propertiesModal.opened || screenshotModal.opened || signalPathModal.opened || colorPickerModal.opened || fileBrowserModal.opened
 
     function openMediaFilesPicker() {
         fileBrowserModal.openBrowser({
@@ -263,6 +263,7 @@ Window {
     function leaveTheater() {
         windowHelper.exitFullscreen(appWindow)
         playerHud.closePopover()
+        signalPathModal.close(false)
         theaterMode = false
     }
 
@@ -450,6 +451,12 @@ Window {
         function onIdleActiveChanged() {
             if (mpv.idleActive && !mpv.hasMedia && appWindow.theaterMode && appWindow.startupLoaded) {
                 appWindow.leaveTheater()
+            }
+        }
+        function onAudioSignalPathChanged() {
+            if ((!mpv.audioSignalPath || mpv.audioSignalPath.eligible !== true)
+                && signalPathModal.opened) {
+                signalPathModal.close(false)
             }
         }
         function onHasVideoChanged() {
@@ -864,6 +871,7 @@ Window {
             : appWindow.theaterProgress
         targetWindow: appWindow
         audioRightPane: appWindow.audioRightPane
+        signalPathOpen: signalPathModal.opened
 
         // Clip Audio Theater ambient canvas & Video Theater top/bottom scrims strictly inside rounded window corners;
         // release the full-screen HUD FBO immediately when HUD fades out during movie playback!
@@ -879,6 +887,13 @@ Window {
         onBackToLibrary: appWindow.leaveTheater()
         onToggleFullscreen: appWindow.toggleFullscreenMode()
         onSetAudioRightPane: (pane) => appWindow.audioRightPane = pane
+        onSignalPathRequested: (viaKeyboard) => {
+            if (signalPathModal.opened) {
+                signalPathModal.close(viaKeyboard)
+            } else if (mpv.audioSignalPath && mpv.audioSignalPath.eligible === true) {
+                signalPathModal.open(viaKeyboard)
+            }
+        }
         onLoadSubtitleRequested: appWindow.openSubtitlePicker()
     }
 
@@ -925,6 +940,7 @@ Window {
             if (fileBrowserModal.handleEscape()) return
             if (colorPickerModal.handleEscape()) return
             if (screenshotModal.handleEscape()) return
+            if (signalPathModal.handleEscape()) return
             if (propertiesModal.handleEscape()) return
             if (mediaContextMenu.handleEscape()) return
             if (commandPalette.opened) commandPalette.close()
@@ -937,6 +953,7 @@ Window {
             fileBrowserModal.close()
             colorPickerModal.close()
             screenshotModal.close()
+            signalPathModal.close(false)
             propertiesModal.close()
             mediaContextMenu.closeAll()
             if (settingsModal.opened) settingsModal.close()
@@ -950,6 +967,7 @@ Window {
             fileBrowserModal.close()
             colorPickerModal.close()
             screenshotModal.close()
+            signalPathModal.close(false)
             mediaContextMenu.closeAll()
             if (commandPalette.opened) commandPalette.close()
             if (settingsModal.opened) settingsModal.close()
@@ -1249,6 +1267,38 @@ Window {
             interval: 600
             onTriggered: if (screenshotModal.item && !screenshotModal.item.visible && !screenshotModal.item.opened) {
                 screenshotModal.active = false
+                memoryTrimTimer.restart()
+            }
+        }
+    }
+
+    Loader {
+        id: signalPathModal
+        anchors.fill: parent
+        z: 63
+        active: false
+        readonly property bool opened: item ? item.opened : false
+        function open(viaKeyboard) { active = true; if (item) item.open(viaKeyboard) }
+        function close(returnFocus) { if (item) item.close(returnFocus) }
+        function handleEscape() { return item ? item.handleEscape() : false }
+
+        sourceComponent: Component {
+            AudioSignalPath {
+                anchors.fill: parent
+                accentColor: mediaLib.paletteAccent
+                onClosed: (returnFocus) => {
+                    if (returnFocus) {
+                        Qt.callLater(function() { playerHud.focusAudioFormatBadge() })
+                    }
+                }
+                onVisibleChanged: if (!visible && !opened) signalPathUnloadTimer.restart()
+            }
+        }
+        Timer {
+            id: signalPathUnloadTimer
+            interval: 600
+            onTriggered: if (signalPathModal.item && !signalPathModal.item.visible && !signalPathModal.item.opened) {
+                signalPathModal.active = false
                 memoryTrimTimer.restart()
             }
         }

@@ -8,6 +8,7 @@ Item {
     id: root
     property Window targetWindow: null
     property string audioRightPane: "lyrics"
+    property bool signalPathOpen: false
     property string toastText: ""
 
     readonly property bool isAudioMode: mpv.hasMedia && !mpv.hasVideo
@@ -22,6 +23,13 @@ Item {
     signal toggleFullscreen()
     signal loadSubtitleRequested()
     signal setAudioRightPane(string pane)
+    signal signalPathRequested(bool viaKeyboard)
+
+    function focusAudioFormatBadge() {
+        if (audioFormatBadgeBtn.visible && audioFormatBadgeBtn.signalEligible) {
+            audioFormatBadgeBtn.forceActiveFocus(Qt.TabFocusReason)
+        }
+    }
 
     property bool hudVisible: true
     property string activePopover: "" // "" | "speed" | "tracks" | "chapters" | "queue" | "picture"
@@ -960,41 +968,139 @@ Item {
 
                 Item { Layout.fillWidth: true }
 
-                // Audio Format Badge (all-caps black on full white) + Bitrate — Audio mode only
-                Row {
-                    visible: root.isAudioMode && (mpv.audioFormat.length > 0 || mpv.audioBitrateText.length > 0)
+                // Audio Format Badge + Bitrate (Audio mode only).
+                // When eligible for read-only Signal Path inspection, acts as a keyboard-accessible toggle pill;
+                // otherwise keeps the exact compact non-interactive format + bitrate readout.
+                Item {
+                    id: audioFormatBadgeBtn
+                    readonly property var sig: mpv.audioSignalPath || ({})
+                    readonly property bool signalEligible: root.isAudioMode && sig.eligible === true
+                    readonly property bool signalOpen: signalEligible && root.signalPathOpen
+                    readonly property string fmtText: (signalEligible && sig.badgeFormat && sig.badgeFormat.length > 0)
+                        ? sig.badgeFormat
+                        : mpv.audioFormat
+                    readonly property string specText: (signalEligible && sig.badgeSpec) ? sig.badgeSpec : ""
+                    readonly property string detailText: specText.length > 0 ? specText : mpv.audioBitrateText
+                    readonly property bool compactMode: root.width < 880
+
+                    function activate(viaKeyboard) {
+                        if (!signalEligible) return
+                        root.signalPathRequested(viaKeyboard)
+                    }
+
+                    visible: root.isAudioMode && (fmtText.length > 0 || detailText.length > 0)
                     Layout.alignment: Qt.AlignVCenter
-                    spacing: 10
+                    implicitWidth: signalEligible ? (badgeRow.implicitWidth + 24) : badgeRow.implicitWidth
+                    implicitHeight: signalEligible ? 30 : 22
+                    activeFocusOnTab: visible && signalEligible
+                    Accessible.role: signalEligible ? Accessible.Button : Accessible.StaticText
+                    Accessible.name: signalEligible
+                        ? (sig.badgeAccessibleName || "Signal Path")
+                        : (fmtText + (detailText.length > 0 ? (" " + detailText) : ""))
+                    Accessible.checked: signalOpen
 
-                    Rectangle {
-                        visible: mpv.audioFormat.length > 0
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: audioFmtLbl.implicitWidth + 14
-                        height: 22
-                        radius: 4
-                        color: "#FFFFFF"
-
-                        Text {
-                            id: audioFmtLbl
-                            anchors.centerIn: parent
-                            text: mpv.audioFormat.toUpperCase()
-                            color: "#000000"
-                            font.family: Theme.fontBody
-                            font.pixelSize: 11
-                            font.weight: Font.Bold
-                            font.letterSpacing: 0.6
+                    Keys.onReturnPressed: (event) => {
+                        if (audioFormatBadgeBtn.signalEligible) {
+                            event.accepted = true
+                            audioFormatBadgeBtn.activate(true)
+                        }
+                    }
+                    Keys.onEnterPressed: (event) => {
+                        if (audioFormatBadgeBtn.signalEligible) {
+                            event.accepted = true
+                            audioFormatBadgeBtn.activate(true)
                         }
                     }
 
-                    Text {
-                        visible: mpv.audioBitrateText.length > 0
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: Math.max(82, implicitWidth)
-                        text: mpv.audioBitrateText
-                        color: "#EBFFFFFF"
-                        font.family: Theme.fontMono
-                        font.pixelSize: 14
-                        font.weight: Font.Medium
+                    Rectangle {
+                        visible: audioFormatBadgeBtn.signalEligible
+                        anchors.fill: parent
+                        radius: 15
+                        color: audioFormatBadgeBtn.signalOpen
+                            ? Qt.rgba(root.seekAccent.r, root.seekAccent.g, root.seekAccent.b, 0.20)
+                            : (badgeArea.pressed
+                                ? "#28FFFFFF"
+                                : (badgeArea.containsMouse ? "#18FFFFFF" : "#1008090C"))
+                        border.width: audioFormatBadgeBtn.activeFocus ? 2 : 1
+                        border.color: audioFormatBadgeBtn.activeFocus
+                            ? Qt.lighter(root.seekAccent, 1.3)
+                            : (audioFormatBadgeBtn.signalOpen || badgeArea.containsMouse
+                                ? Qt.rgba(root.seekAccent.r, root.seekAccent.g, root.seekAccent.b, 0.65)
+                                : "#34FFFFFF")
+                        Behavior on color { ColorAnimation { duration: Theme.animFast } }
+                        Behavior on border.color { ColorAnimation { duration: Theme.animFast } }
+                    }
+
+                    Row {
+                        id: badgeRow
+                        anchors.centerIn: parent
+                        spacing: audioFormatBadgeBtn.compactMode ? 6 : 8
+
+                        Rectangle {
+                            visible: audioFormatBadgeBtn.fmtText.length > 0
+                                && !(audioFormatBadgeBtn.signalEligible && audioFormatBadgeBtn.specText.length > 0)
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: audioFmtLbl.implicitWidth + 14
+                            height: 22
+                            radius: 4
+                            color: "#FFFFFF"
+
+                            Text {
+                                id: audioFmtLbl
+                                anchors.centerIn: parent
+                                text: audioFormatBadgeBtn.fmtText.toUpperCase()
+                                color: "#000000"
+                                font.family: Theme.fontBody
+                                font.pixelSize: 11
+                                font.weight: Font.Bold
+                                font.letterSpacing: 0.6
+                            }
+                        }
+
+                        Text {
+                            visible: audioFormatBadgeBtn.signalEligible
+                                && audioFormatBadgeBtn.specText.length > 0
+                                && audioFormatBadgeBtn.fmtText.length > 0
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: audioFormatBadgeBtn.fmtText.toUpperCase()
+                            color: "#FFFFFF"
+                            font.family: Theme.fontBody
+                            font.pixelSize: 12
+                            font.weight: Font.Bold
+                            font.letterSpacing: 0.5
+                        }
+
+                        Text {
+                            visible: audioFormatBadgeBtn.detailText.length > 0
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: audioFormatBadgeBtn.detailText
+                            color: audioFormatBadgeBtn.signalEligible ? "#DCFFFFFF" : "#EBFFFFFF"
+                            font.family: Theme.fontMono
+                            font.features: ({ "tnum": 1 })
+                            font.pixelSize: audioFormatBadgeBtn.signalEligible && audioFormatBadgeBtn.specText.length > 0 ? 12 : 14
+                            font.weight: Font.Medium
+                        }
+
+                        IconGlyph {
+                            visible: audioFormatBadgeBtn.signalEligible
+                            anchors.verticalCenter: parent.verticalCenter
+                            name: "chevron-right"
+                            width: 12
+                            height: 12
+                            strokeWidth: 2.0
+                            color: audioFormatBadgeBtn.signalOpen
+                                ? Qt.lighter(root.seekAccent, 1.3)
+                                : (badgeArea.containsMouse ? "#FFFFFF" : "#B8FFFFFF")
+                        }
+                    }
+
+                    MouseArea {
+                        id: badgeArea
+                        anchors.fill: parent
+                        enabled: audioFormatBadgeBtn.signalEligible
+                        hoverEnabled: audioFormatBadgeBtn.signalEligible
+                        cursorShape: audioFormatBadgeBtn.signalEligible ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onClicked: audioFormatBadgeBtn.activate(false)
                     }
                 }
 

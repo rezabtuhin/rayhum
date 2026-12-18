@@ -16,6 +16,8 @@
 
 #include <mpv/client.h>
 
+#include "AudioSignalPath.h"
+
 class MpvController : public QObject {
     Q_OBJECT
 
@@ -83,6 +85,7 @@ class MpvController : public QObject {
     Q_PROPERTY(int audioBitrateKbps READ audioBitrateKbps NOTIFY techInfoChanged)
     Q_PROPERTY(QString audioBitrateText READ audioBitrateText NOTIFY techInfoChanged)
     Q_PROPERTY(QString mpvVersion READ mpvVersion CONSTANT)
+    Q_PROPERTY(QVariantMap audioSignalPath READ audioSignalPath NOTIFY audioSignalPathChanged)
 
 public:
     explicit MpvController(double initialVolume = 100.0, bool initialMuted = false, QObject *parent = nullptr);
@@ -154,6 +157,7 @@ public:
     int audioBitrateKbps() const { return m_audioBitrateKbps; }
     QString audioBitrateText() const;
     QString mpvVersion() const { return m_mpvVersion; }
+    QVariantMap audioSignalPath() const { return m_audioSignalPath; }
 
     Q_INVOKABLE void openFile(const QString &path, bool append = false, double startPos = 0.0);
     Q_INVOKABLE void openFiles(const QStringList &paths, int startIndex = 0, bool append = false);
@@ -262,6 +266,7 @@ signals:
     void subVisibleChanged();
     void videoSettingsChanged();
     void techInfoChanged();
+    void audioSignalPathChanged();
 
     void toastMessage(const QString &message);
     void screenshotRequested(bool includeSubtitles);
@@ -299,6 +304,11 @@ private:
     void emitProgressNow();
     void emitProgressCheckpoint();
     void syncHasMedia();
+    void invalidateSignalPath(bool loadFailed);
+    void readSignalPathOutputProperties();
+    void refreshSignalPathFromMpv(bool includeCoreState);
+    void rebuildSignalPath();
+    void scheduleAsyncFlacPrecisionIfNeeded();
     static QVariant nodeToVariant(const mpv_node *node);
 
     mpv_handle *m_mpv = nullptr;
@@ -388,4 +398,12 @@ private:
     bool m_shotOverrodeZoom = false;
     double m_shotOrigZoom = 0.0;
     QSet<QString> m_deletedPathsSuppress;
+
+    uint64_t m_signalLoadGen = 0;
+    uint64_t m_flacProbeInFlightGen = 0;
+    int m_flacProbeInFlightStreamId = 0;
+    Rayhum::SignalPath::ObservationSnapshot m_signalObs;
+    QVariantMap m_audioSignalPath;
+    bool m_lastSignalEligible = false;
+    QTimer m_signalCheckTimer;
 };
