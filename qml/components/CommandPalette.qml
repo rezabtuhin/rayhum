@@ -30,8 +30,8 @@ Item {
 
     function open(initialText) {
         searchInput.text = initialText || ""
-        listScrollAnim.stop()
         resultsList.wheelAnimating = false
+        resultsList.momentumVel = 0
         resultsList.contentY = 0
         resultsList.wheelTargetY = 0
         rebuildRows()
@@ -583,14 +583,55 @@ Item {
 
                     property real wheelTargetY: 0
                     property bool wheelAnimating: false
+                    property real momentumVel: 0
+                    property real _touchVel: 0
+                    property double _lastTouchMs: 0
+                    property bool _internalScroll: false
 
-                    NumberAnimation {
-                        id: listScrollAnim
-                        target: resultsList
-                        property: "contentY"
-                        duration: 130
-                        easing.type: Easing.OutCubic
-                        onStopped: resultsList.wheelAnimating = false
+                    function _setContentY(val) {
+                        var clamped = Math.max(0, Math.min(resultsList.maxY, val))
+                        resultsList._internalScroll = true
+                        resultsList.contentY = clamped
+                        resultsList._internalScroll = false
+                        return clamped
+                    }
+
+                    onContentYChanged: {
+                        if (!_internalScroll) {
+                            wheelAnimating = false
+                            momentumVel = 0
+                            wheelTargetY = contentY
+                        }
+                    }
+
+                    FrameAnimation {
+                        id: listScrollFrame
+                        running: resultsList.wheelAnimating || Math.abs(resultsList.momentumVel) > 12.0
+                        onTriggered: {
+                            var dt = Math.min(Math.max(frameTime, 0.001), 0.05)
+                            if (resultsList.wheelAnimating) {
+                                var diff = resultsList.wheelTargetY - resultsList.contentY
+                                if (Math.abs(diff) < 0.35) {
+                                    resultsList._setContentY(resultsList.wheelTargetY)
+                                    resultsList.wheelAnimating = false
+                                } else {
+                                    var alpha = 1.0 - Math.exp(-15.0 * dt)
+                                    resultsList._setContentY(resultsList.contentY + diff * alpha)
+                                }
+                            } else if (Math.abs(resultsList.momentumVel) > 12.0) {
+                                var nextY = resultsList.contentY + resultsList.momentumVel * dt
+                                if (nextY <= 0 || nextY >= resultsList.maxY) {
+                                    resultsList.wheelTargetY = resultsList._setContentY(nextY)
+                                    resultsList.momentumVel = 0
+                                } else {
+                                    resultsList.wheelTargetY = resultsList._setContentY(nextY)
+                                    resultsList.momentumVel *= Math.exp(-5.0 * dt)
+                                    if (Math.abs(resultsList.momentumVel) <= 12.0) {
+                                        resultsList.momentumVel = 0
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     WheelHandler {
@@ -599,24 +640,58 @@ Item {
                         onWheel: (event) => {
                             event.accepted = true
                             if (resultsList.maxY <= 0) return
-                            if (event.pixelDelta.y !== 0) {
-                                listScrollAnim.stop()
+
+                            if (event.phase === Qt.ScrollBegin) {
                                 resultsList.wheelAnimating = false
-                                resultsList.contentY = Math.max(0, Math.min(resultsList.maxY, resultsList.contentY - event.pixelDelta.y))
-                                resultsList.wheelTargetY = resultsList.contentY
+                                resultsList.momentumVel = 0
+                                resultsList._touchVel = 0
+                                resultsList._lastTouchMs = 0
+                            } else if (event.phase === Qt.ScrollEnd) {
+                                var idleMs = Date.now() - resultsList._lastTouchMs
+                                if (idleMs < 85 && Math.abs(resultsList._touchVel) > 100) {
+                                    resultsList.wheelAnimating = false
+                                    resultsList.momentumVel = Math.max(-4200, Math.min(4200, resultsList._touchVel))
+                                }
+                                resultsList._touchVel = 0
+                                return
+                            }
+
+                            if (event.pixelDelta.y !== 0) {
+                                resultsList.wheelAnimating = false
+                                resultsList.momentumVel = 0
+                                resultsList.wheelTargetY = resultsList._setContentY(resultsList.contentY - event.pixelDelta.y)
+                                if (event.phase !== Qt.ScrollMomentum) {
+                                    var now = Date.now()
+                                    var dtSec = (resultsList._lastTouchMs > 0) ? Math.max(0.004, (now - resultsList._lastTouchMs) / 1000.0) : 0.016
+                                    if (dtSec > 0.12) {
+                                        resultsList._touchVel = 0
+                                    } else {
+                                        var instVel = (-event.pixelDelta.y) / dtSec
+                                        resultsList._touchVel = resultsList._touchVel * 0.55 + instVel * 0.45
+                                    }
+                                    resultsList._lastTouchMs = now
+                                } else {
+                                    resultsList._touchVel = 0
+                                }
                             } else if (event.angleDelta.y !== 0) {
+                                resultsList.momentumVel = 0
+                                resultsList._touchVel = 0
                                 var lines = (Qt.styleHints && Qt.styleHints.wheelScrollLines > 0)
                                     ? Qt.styleHints.wheelScrollLines : 3
                                 var stepPx = lines * 32.0
                                 var delta = -(event.angleDelta.y / 120.0) * stepPx
-                                var base = resultsList.wheelAnimating ? resultsList.wheelTargetY : resultsList.contentY
+                                var reversing = resultsList.wheelAnimating
+                                    && ((delta > 0 && resultsList.wheelTargetY < resultsList.contentY)
+                                        || (delta < 0 && resultsList.wheelTargetY > resultsList.contentY))
+                                var base = (resultsList.wheelAnimating && !reversing) ? resultsList.wheelTargetY : resultsList.contentY
                                 var nextY = Math.max(0, Math.min(resultsList.maxY, base + delta))
                                 resultsList.wheelTargetY = nextY
-                                resultsList.wheelAnimating = true
-                                listScrollAnim.stop()
-                                listScrollAnim.from = resultsList.contentY
-                                listScrollAnim.to = nextY
-                                listScrollAnim.start()
+                                if (Math.abs(nextY - resultsList.contentY) > 0.35) {
+                                    resultsList.wheelAnimating = true
+                                } else {
+                                    resultsList._setContentY(nextY)
+                                    resultsList.wheelAnimating = false
+                                }
                             }
                         }
                     }

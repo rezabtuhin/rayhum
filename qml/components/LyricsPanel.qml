@@ -108,8 +108,8 @@ Item {
         // Anchor active line ~30% from viewport top (matches ytm-rs karaoke target_ratio = 0.32)
         var target = item.y - lyricsFlick.height * 0.30
         target = Math.max(0, Math.min(maxY, target))
-        wheelAnim.stop()
         lyricsFlick.wheelAnimating = false
+        lyricsFlick.momentumVel = 0
         if (immediate) {
             scrollAnim.stop()
             lyricsFlick.contentY = target
@@ -239,9 +239,29 @@ Item {
 
             property real wheelTargetY: 0
             property bool wheelAnimating: false
+            property real momentumVel: 0
+            property real _touchVel: 0
+            property double _lastTouchMs: 0
+            property bool _internalScroll: false
             readonly property real maxY: Math.max(0, contentHeight - height)
             readonly property real topPad: root.isSynced ? Math.round(height * 0.24) : 44
             readonly property real bottomPad: root.isSynced ? Math.round(height * 0.44) : 64
+
+            function _setContentY(val) {
+                var clamped = Math.max(0, Math.min(lyricsFlick.maxY, val))
+                lyricsFlick._internalScroll = true
+                lyricsFlick.contentY = clamped
+                lyricsFlick._internalScroll = false
+                return clamped
+            }
+
+            onContentYChanged: {
+                if (!_internalScroll) {
+                    wheelAnimating = false
+                    momentumVel = 0
+                    wheelTargetY = contentY
+                }
+            }
 
             NumberAnimation {
                 id: scrollAnim
@@ -251,16 +271,37 @@ Item {
                 easing.type: Easing.OutCubic
             }
 
-            NumberAnimation {
-                id: wheelAnim
-                target: lyricsFlick
-                property: "contentY"
-                duration: 145
-                easing.type: Easing.OutCubic
-                onStopped: lyricsFlick.wheelAnimating = false
+            FrameAnimation {
+                id: wheelFrame
+                running: lyricsFlick.wheelAnimating || Math.abs(lyricsFlick.momentumVel) > 12.0
+                onTriggered: {
+                    var dt = Math.min(Math.max(frameTime, 0.001), 0.05)
+                    if (lyricsFlick.wheelAnimating) {
+                        var diff = lyricsFlick.wheelTargetY - lyricsFlick.contentY
+                        if (Math.abs(diff) < 0.35) {
+                            lyricsFlick._setContentY(lyricsFlick.wheelTargetY)
+                            lyricsFlick.wheelAnimating = false
+                        } else {
+                            var alpha = 1.0 - Math.exp(-14.0 * dt)
+                            lyricsFlick._setContentY(lyricsFlick.contentY + diff * alpha)
+                        }
+                    } else if (Math.abs(lyricsFlick.momentumVel) > 12.0) {
+                        var nextY = lyricsFlick.contentY + lyricsFlick.momentumVel * dt
+                        if (nextY <= 0 || nextY >= lyricsFlick.maxY) {
+                            lyricsFlick.wheelTargetY = lyricsFlick._setContentY(nextY)
+                            lyricsFlick.momentumVel = 0
+                        } else {
+                            lyricsFlick.wheelTargetY = lyricsFlick._setContentY(nextY)
+                            lyricsFlick.momentumVel *= Math.exp(-5.0 * dt)
+                            if (Math.abs(lyricsFlick.momentumVel) <= 12.0) {
+                                lyricsFlick.momentumVel = 0
+                            }
+                        }
+                    }
+                }
             }
 
-            // System-matched mouse wheel + 1:1 Wayland touchpad scrolling
+            // Smooth mouse wheel + 1:1 Wayland touchpad scrolling with lift-off kinetic inertia
             WheelHandler {
                 orientation: Qt.Vertical
                 acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
@@ -274,24 +315,58 @@ Item {
                     if (root.isSynced) {
                         root.userScrolling = true
                     }
-                    if (event.pixelDelta.y !== 0) {
-                        wheelAnim.stop()
+
+                    if (event.phase === Qt.ScrollBegin) {
                         lyricsFlick.wheelAnimating = false
-                        lyricsFlick.contentY = Math.max(0, Math.min(lyricsFlick.maxY, lyricsFlick.contentY - event.pixelDelta.y))
-                        lyricsFlick.wheelTargetY = lyricsFlick.contentY
+                        lyricsFlick.momentumVel = 0
+                        lyricsFlick._touchVel = 0
+                        lyricsFlick._lastTouchMs = 0
+                    } else if (event.phase === Qt.ScrollEnd) {
+                        var idleMs = Date.now() - lyricsFlick._lastTouchMs
+                        if (idleMs < 85 && Math.abs(lyricsFlick._touchVel) > 100) {
+                            lyricsFlick.wheelAnimating = false
+                            lyricsFlick.momentumVel = Math.max(-4200, Math.min(4200, lyricsFlick._touchVel))
+                        }
+                        lyricsFlick._touchVel = 0
+                        return
+                    }
+
+                    if (event.pixelDelta.y !== 0) {
+                        lyricsFlick.wheelAnimating = false
+                        lyricsFlick.momentumVel = 0
+                        lyricsFlick.wheelTargetY = lyricsFlick._setContentY(lyricsFlick.contentY - event.pixelDelta.y)
+                        if (event.phase !== Qt.ScrollMomentum) {
+                            var now = Date.now()
+                            var dtSec = (lyricsFlick._lastTouchMs > 0) ? Math.max(0.004, (now - lyricsFlick._lastTouchMs) / 1000.0) : 0.016
+                            if (dtSec > 0.12) {
+                                lyricsFlick._touchVel = 0
+                            } else {
+                                var instVel = (-event.pixelDelta.y) / dtSec
+                                lyricsFlick._touchVel = lyricsFlick._touchVel * 0.55 + instVel * 0.45
+                            }
+                            lyricsFlick._lastTouchMs = now
+                        } else {
+                            lyricsFlick._touchVel = 0
+                        }
                     } else if (event.angleDelta.y !== 0) {
+                        lyricsFlick.momentumVel = 0
+                        lyricsFlick._touchVel = 0
                         var lines = (Qt.styleHints && Qt.styleHints.wheelScrollLines > 0)
                             ? Qt.styleHints.wheelScrollLines : 3
-                        var stepPx = lines * 40.0
+                        var stepPx = lines * 36.0
                         var delta = -(event.angleDelta.y / 120.0) * stepPx
-                        var base = lyricsFlick.wheelAnimating ? lyricsFlick.wheelTargetY : lyricsFlick.contentY
+                        var reversing = lyricsFlick.wheelAnimating
+                            && ((delta > 0 && lyricsFlick.wheelTargetY < lyricsFlick.contentY)
+                                || (delta < 0 && lyricsFlick.wheelTargetY > lyricsFlick.contentY))
+                        var base = (lyricsFlick.wheelAnimating && !reversing) ? lyricsFlick.wheelTargetY : lyricsFlick.contentY
                         var nextY = Math.max(0, Math.min(lyricsFlick.maxY, base + delta))
                         lyricsFlick.wheelTargetY = nextY
-                        lyricsFlick.wheelAnimating = true
-                        wheelAnim.stop()
-                        wheelAnim.from = lyricsFlick.contentY
-                        wheelAnim.to = nextY
-                        wheelAnim.start()
+                        if (Math.abs(nextY - lyricsFlick.contentY) > 0.35) {
+                            lyricsFlick.wheelAnimating = true
+                        } else {
+                            lyricsFlick._setContentY(nextY)
+                            lyricsFlick.wheelAnimating = false
+                        }
                     }
                 }
             }

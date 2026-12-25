@@ -54,26 +54,42 @@ Item {
     readonly property string trackTitle: mpv.tagTitle || trackMeta.title || mpv.mediaTitle || "Now playing"
     readonly property string trackArtist: mpv.artist || trackMeta.artist || ""
 
-    // Adaptive status colors (high contrast in both dark and light themes)
+    // Semantic hero palette: Green (same rate), Orange (rate changed), Red (unknown), Slate-Blue (checking)
     readonly property color statusDot: {
         if (statusCode === "same-rate") return Theme.isDark ? "#34D37E" : "#159954"
-        if (statusCode === "rate-changed") return Theme.isDark ? "#F5AE42" : "#C4770A"
-        return Theme.muted
+        if (statusCode === "rate-changed") return Theme.isDark ? "#F5AE42" : "#D97706"
+        if (statusCode === "checking") return Theme.isDark ? "#60A5FA" : "#2563EB"
+        return Theme.isDark ? "#F87171" : "#DC2626"
     }
-    readonly property color statusBg: {
-        if (statusCode === "same-rate") return Theme.isDark ? "#1F34D37E" : "#1A159954"
-        if (statusCode === "rate-changed") return Theme.isDark ? "#22F5AE42" : "#1CC4770A"
-        return Theme.panel
+    readonly property color heroBgTop: {
+        if (statusCode === "same-rate") return Theme.isDark ? "#2926C970" : "#22159954"
+        if (statusCode === "rate-changed") return Theme.isDark ? "#2CF59E0B" : "#22D97706"
+        if (statusCode === "checking") return Theme.isDark ? "#1C60A5FA" : "#162563EB"
+        return Theme.isDark ? "#28EF5350" : "#1FDC2626"
+    }
+    readonly property color heroBgBottom: {
+        if (statusCode === "same-rate") return Theme.isDark ? "#1326C970" : "#0F159954"
+        if (statusCode === "rate-changed") return Theme.isDark ? "#14F59E0B" : "#0FD97706"
+        if (statusCode === "checking") return Theme.isDark ? "#0C60A5FA" : "#0A2563EB"
+        return Theme.isDark ? "#13EF5350" : "#0EDC2626"
     }
     readonly property color statusBorder: {
         if (statusCode === "same-rate") return Theme.isDark ? "#4D34D37E" : "#44159954"
-        if (statusCode === "rate-changed") return Theme.isDark ? "#52F5AE42" : "#48C4770A"
-        return Theme.hairline
+        if (statusCode === "rate-changed") return Theme.isDark ? "#52F5AE42" : "#4AD97706"
+        if (statusCode === "checking") return Theme.isDark ? "#3D60A5FA" : "#382563EB"
+        return Theme.isDark ? "#4DF87171" : "#42DC2626"
     }
     readonly property color statusInk: {
-        if (statusCode === "same-rate") return Theme.isDark ? "#A9F5CB" : "#0D6A39"
-        if (statusCode === "rate-changed") return Theme.isDark ? "#FFD99E" : "#804C02"
-        return Theme.muted
+        if (statusCode === "same-rate") return Theme.isDark ? "#8EF2BC" : "#0C6B39"
+        if (statusCode === "rate-changed") return Theme.isDark ? "#FFD48A" : "#92400E"
+        if (statusCode === "checking") return Theme.isDark ? "#93C5FD" : "#1D4ED8"
+        return Theme.isDark ? "#FCA5A5" : "#991B1B"
+    }
+    readonly property color heroSubInk: {
+        if (statusCode === "same-rate") return Theme.isDark ? "#DCF7E8" : "#174A30"
+        if (statusCode === "rate-changed") return Theme.isDark ? "#FDEFD6" : "#5C3508"
+        if (statusCode === "checking") return Theme.inkSoft
+        return Theme.isDark ? "#FDE2E2" : "#6B1D1D"
     }
 
     // Strict full-window backdrop blocker (blocks hover, clicks, right-clicks, wheel to background)
@@ -127,20 +143,19 @@ Item {
             border.color: Theme.glassRim
             clip: true
 
-            // Soft album-tinted ambient glow across the top of the sheet (bottom fades to transparent,
-            // so uniform radius fits cleanly inside card's rounded corners on Qt 6.5+ without clipping bleed)
+            // Soft album-tinted glow limited to the header strip so the hero status color stays clean
             Rectangle {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.top: parent.top
                 anchors.margins: 1
-                height: 184
+                height: 64
                 radius: Math.max(0, card.radius - 1)
                 gradient: Gradient {
                     GradientStop {
                         position: 0.0
                         color: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b,
-                                       Theme.isDark ? 0.16 : 0.11)
+                                       Theme.isDark ? 0.14 : 0.09)
                     }
                     GradientStop { position: 1.0; color: "transparent" }
                 }
@@ -286,15 +301,45 @@ Item {
 
                 Rectangle {
                     Layout.fillWidth: true
+                    Layout.leftMargin: 1
+                    Layout.rightMargin: 1
                     Layout.preferredHeight: 1
-                    color: Theme.hairlineSubtle
+                    color: root.statusBorder
+                    Behavior on color { ColorAnimation { duration: 180 } }
                 }
 
-                // 2. Hero Quality Summary (at-a-glance human answer)
-                Item {
+                // 2. Color-coded Hero Quality Summary (Green = same rate, Orange = rate changed, Red = unknown)
+                Rectangle {
                     id: heroBand
                     Layout.fillWidth: true
+                    Layout.leftMargin: 1
+                    Layout.rightMargin: 1
                     implicitHeight: heroCol.implicitHeight + (root.isCompact ? 30 : 36)
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: root.statusLabel + ". " + root.headline + ". " + root.headlineSub
+
+                    gradient: Gradient {
+                        GradientStop {
+                            position: 0.0
+                            color: root.heroBgTop
+                            Behavior on color { ColorAnimation { duration: 180 } }
+                        }
+                        GradientStop {
+                            position: 1.0
+                            color: root.heroBgBottom
+                            Behavior on color { ColorAnimation { duration: 180 } }
+                        }
+                    }
+
+                    // Crisp 3px left status accent bar for immediate visual scanning
+                    Rectangle {
+                        anchors.left: parent.left
+                        anchors.top: parent.top
+                        anchors.bottom: parent.bottom
+                        width: 3
+                        color: root.statusDot
+                        Behavior on color { ColorAnimation { duration: 180 } }
+                    }
 
                     ColumnLayout {
                         id: heroCol
@@ -307,99 +352,76 @@ Item {
 
                         RowLayout {
                             Layout.fillWidth: true
-                            spacing: 10
-
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                spacing: 2
-
-                                Text {
-                                    visible: root.qualityTag.length > 0
-                                    text: root.qualityTag
-                                    color: Theme.muted
-                                    font.family: Theme.fontBody
-                                    font.pixelSize: 12
-                                    font.weight: Font.Medium
-                                }
-
-                                Text {
-                                    Layout.fillWidth: true
-                                    text: root.headline
-                                    color: Theme.ink
-                                    font.family: Theme.fontDisplay
-                                    font.features: ({ "tnum": 1 })
-                                    font.pixelSize: root.isCompact ? 22 : 27
-                                    font.weight: Font.Bold
-                                    font.letterSpacing: -0.45
-                                    elide: Text.ElideRight
-                                }
-                            }
+                            spacing: 7
 
                             Rectangle {
                                 Layout.alignment: Qt.AlignVCenter
-                                implicitWidth: pillRow.implicitWidth + 20
-                                implicitHeight: 28
-                                radius: 14
-                                color: root.statusBg
-                                border.width: 1
-                                border.color: root.statusBorder
-                                Accessible.role: Accessible.StaticText
-                                Accessible.name: "Rate status: " + root.statusLabel
-
-                                Row {
-                                    id: pillRow
-                                    anchors.centerIn: parent
-                                    spacing: 6
-
-                                    Rectangle {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        width: 7
-                                        height: 7
-                                        radius: 4
-                                        color: root.statusDot
-                                    }
-
-                                    Text {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        text: root.statusLabel
-                                        color: root.statusInk
-                                        font.family: Theme.fontBody
-                                        font.pixelSize: 12
-                                        font.weight: Font.DemiBold
-                                    }
-                                }
+                                width: 8
+                                height: 8
+                                radius: 4
+                                color: root.statusDot
+                                Behavior on color { ColorAnimation { duration: 180 } }
                             }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: root.qualityTag.length > 0
+                                    ? (root.statusLabel + " \u00B7 " + root.qualityTag)
+                                    : root.statusLabel
+                                color: root.statusInk
+                                font.family: Theme.fontBody
+                                font.pixelSize: 12
+                                font.weight: Font.DemiBold
+                                elide: Text.ElideRight
+                                Behavior on color { ColorAnimation { duration: 180 } }
+                            }
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: root.headline
+                            color: Theme.ink
+                            font.family: Theme.fontDisplay
+                            font.features: ({ "tnum": 1 })
+                            font.pixelSize: root.isCompact ? 22 : 27
+                            font.weight: Font.Bold
+                            font.letterSpacing: -0.45
+                            elide: Text.ElideRight
                         }
 
                         Text {
                             visible: root.headlineSub.length > 0
                             Layout.fillWidth: true
                             text: root.headlineSub
-                            color: Theme.inkSoft
+                            color: root.heroSubInk
                             font.family: Theme.fontBody
                             font.pixelSize: 13
                             font.weight: Font.Normal
                             wrapMode: Text.WordWrap
                             lineHeight: 1.32
+                            Behavior on color { ColorAnimation { duration: 180 } }
                         }
                     }
                 }
 
                 Rectangle {
                     Layout.fillWidth: true
+                    Layout.leftMargin: 1
+                    Layout.rightMargin: 1
                     Layout.preferredHeight: 1
-                    color: Theme.hairlineSubtle
+                    color: root.statusBorder
+                    Behavior on color { ColorAnimation { duration: 180 } }
                 }
 
-                // 3. Step-by-step Audio Journey (scrolls cleanly only on very short windows)
-                Flickable {
+                // 3. Step-by-step Audio Journey (smooth scrolling when window is short)
+                SmoothScrollView {
                     id: stepsFlick
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    clip: true
+                    floatingPlayerPadding: false
+                    forceDarkChrome: Theme.isDark
                     contentWidth: width
                     contentHeight: stepsCol.implicitHeight + 36
-                    boundsBehavior: Flickable.StopAtBounds
 
                     Column {
                         id: stepsCol

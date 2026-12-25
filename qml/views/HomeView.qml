@@ -77,13 +77,13 @@ SmoothScrollView {
                 ? (heroIsMusic ? "Paused listening" : "Paused")
                 : (heroIsMusic ? "Now listening" : "Now playing")
             if (heroDuration > 0) {
-                return prefix + "  —  " + mpv.formatTime(heroPosition) + " of " + mpv.formatTime(heroDuration)
+                return prefix + " · " + mpv.formatTime(heroPosition) + " of " + mpv.formatTime(heroDuration)
             }
             return prefix
         }
         if (heroProgress > 0.02) {
             return (heroIsMusic ? "Continue listening" : "Continue watching")
-                + "  —  " + heroItem.lastPositionText + " of " + heroItem.durationText
+                + " · " + heroItem.lastPositionText + " of " + heroItem.durationText
         }
         return "Ready to play"
     }

@@ -472,14 +472,16 @@ private slots:
         QCOMPARE(src.value(QStringLiteral("verified")).toBool(), true);
         QCOMPARE(src.value(QStringLiteral("state")).toString(), QStringLiteral("ok"));
         QVERIFY(src.value(QStringLiteral("plainLine")).toString().contains(QStringLiteral("24-bit / 96 kHz")));
-        QVERIFY(src.value(QStringLiteral("plainNote")).toString().contains(QStringLiteral("detail preserved")));
+        QVERIFY(src.value(QStringLiteral("plainNote")).toString().contains(QStringLiteral("intact")));
+        QVERIFY(!src.value(QStringLiteral("plainNote")).toString().contains(QChar(0x2014)));
 
         const QVariantMap dec = findStage(vmHi, QStringLiteral("decoder"));
         QCOMPARE(dec.value(QStringLiteral("plainTitle")).toString(), QStringLiteral("Decoding"));
         QCOMPARE(dec.value(QStringLiteral("rightValue")).toString(), QStringLiteral("96 kHz"));
         QCOMPARE(dec.value(QStringLiteral("verified")).toBool(), true);
         QVERIFY(dec.value(QStringLiteral("plainNote")).toString().contains(QStringLiteral("24-bit")));
-        QVERIFY(dec.value(QStringLiteral("plainNote")).toString().contains(QStringLiteral("32-bit slot")));
+        QVERIFY(dec.value(QStringLiteral("plainNote")).toString().contains(QStringLiteral("32-bit container")));
+        QVERIFY(!dec.value(QStringLiteral("plainNote")).toString().contains(QChar(0x2014)));
 
         const QVariantMap proc = findStage(vmHi, QStringLiteral("processing"));
         QCOMPARE(proc.value(QStringLiteral("plainTitle")).toString(), QStringLiteral("Adjustments"));
@@ -515,7 +517,7 @@ private slots:
         QVERIFY(!vmOpus.value(QStringLiteral("headline")).toString().contains(QStringLiteral("bit")));
         QVERIFY(findStage(vmOpus, QStringLiteral("source")).value(QStringLiteral("plainNote")).toString().contains(QStringLiteral("Compressed")));
         QCOMPARE(findStage(vmOpus, QStringLiteral("processing")).value(QStringLiteral("rightValue")).toString(), QStringLiteral("Muted"));
-        QVERIFY(findStage(vmOpus, QStringLiteral("processing")).value(QStringLiteral("plainNote")).toString().contains(QStringLiteral("doesn\u2019t prove")));
+        QVERIFY(findStage(vmOpus, QStringLiteral("processing")).value(QStringLiteral("plainNote")).toString().contains(QStringLiteral("does not confirm")));
         QCOMPARE(findStage(vmOpus, QStringLiteral("output")).value(QStringLiteral("state")).toString(), QStringLiteral("changed"));
         QVERIFY(findStage(vmOpus, QStringLiteral("output")).value(QStringLiteral("plainNote")).toString().contains(QStringLiteral("48 kHz")));
         QVERIFY(findStage(vmOpus, QStringLiteral("output")).value(QStringLiteral("plainNote")).toString().contains(QStringLiteral("44.1 kHz")));

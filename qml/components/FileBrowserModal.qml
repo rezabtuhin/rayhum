@@ -100,8 +100,8 @@ Item {
     }
 
     function resetListScroll() {
-        listScrollAnim.stop()
         entryList.wheelAnimating = false
+        entryList.momentumVel = 0
         entryList.contentY = 0
         entryList.wheelTargetY = 0
     }
@@ -987,7 +987,7 @@ Item {
                                     text: {
                                         if (fileBrowser.errorText.length > 0) return fileBrowser.errorText
                                         if (fileBrowser.searchText.trim().length > 0) return "No items match \"" + fileBrowser.searchText.trim() + "\""
-                                        if (root.isFolderMode) return "No subfolders here — you can select this folder"
+                                        if (root.isFolderMode) return "No subfolders here. You can select this folder."
                                         return fileBrowser.onlyMatchingFiles
                                             ? ("No " + root.filterLabel.toLowerCase() + " in this folder")
                                             : "This folder is empty"
@@ -1041,19 +1041,56 @@ Item {
 
                                 property real wheelTargetY: 0
                                 property bool wheelAnimating: false
+                                property real momentumVel: 0
+                                property real _touchVel: 0
+                                property double _lastTouchMs: 0
+                                property bool _internalScroll: false
                                 readonly property real maxScrollY: Math.max(0, contentHeight - height)
 
-                                NumberAnimation {
-                                    id: listScrollAnim
-                                    target: entryList
-                                    property: "contentY"
-                                    duration: 135
-                                    easing.type: Easing.OutCubic
-                                    onStopped: entryList.wheelAnimating = false
+                                function _setContentY(val) {
+                                    var clamped = Math.max(0, Math.min(entryList.maxScrollY, val))
+                                    entryList._internalScroll = true
+                                    entryList.contentY = clamped
+                                    entryList._internalScroll = false
+                                    return clamped
+                                }
+
+                                FrameAnimation {
+                                    id: listScrollFrame
+                                    running: entryList.wheelAnimating || Math.abs(entryList.momentumVel) > 12.0
+                                    onTriggered: {
+                                        var dt = Math.min(Math.max(frameTime, 0.001), 0.05)
+                                        if (entryList.wheelAnimating) {
+                                            var diff = entryList.wheelTargetY - entryList.contentY
+                                            if (Math.abs(diff) < 0.35) {
+                                                entryList._setContentY(entryList.wheelTargetY)
+                                                entryList.wheelAnimating = false
+                                            } else {
+                                                var alpha = 1.0 - Math.exp(-14.5 * dt)
+                                                entryList._setContentY(entryList.contentY + diff * alpha)
+                                            }
+                                        } else if (Math.abs(entryList.momentumVel) > 12.0) {
+                                            var nextY = entryList.contentY + entryList.momentumVel * dt
+                                            if (nextY <= 0 || nextY >= entryList.maxScrollY) {
+                                                entryList.wheelTargetY = entryList._setContentY(nextY)
+                                                entryList.momentumVel = 0
+                                            } else {
+                                                entryList.wheelTargetY = entryList._setContentY(nextY)
+                                                entryList.momentumVel *= Math.exp(-5.0 * dt)
+                                                if (Math.abs(entryList.momentumVel) <= 12.0) {
+                                                    entryList.momentumVel = 0
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
 
                                 onContentYChanged: {
-                                    if (!wheelAnimating) wheelTargetY = contentY
+                                    if (!_internalScroll) {
+                                        wheelAnimating = false
+                                        momentumVel = 0
+                                        wheelTargetY = contentY
+                                    }
                                 }
 
                                 WheelHandler {
@@ -1062,22 +1099,56 @@ Item {
                                     onWheel: (event) => {
                                         event.accepted = true
                                         if (entryList.maxScrollY <= 0) return
-                                        if (event.pixelDelta.y !== 0) {
-                                            listScrollAnim.stop()
+
+                                        if (event.phase === Qt.ScrollBegin) {
                                             entryList.wheelAnimating = false
-                                            entryList.contentY = Math.max(0, Math.min(entryList.maxScrollY, entryList.contentY - event.pixelDelta.y))
-                                            entryList.wheelTargetY = entryList.contentY
+                                            entryList.momentumVel = 0
+                                            entryList._touchVel = 0
+                                            entryList._lastTouchMs = 0
+                                        } else if (event.phase === Qt.ScrollEnd) {
+                                            var idleMs = Date.now() - entryList._lastTouchMs
+                                            if (idleMs < 85 && Math.abs(entryList._touchVel) > 100) {
+                                                entryList.wheelAnimating = false
+                                                entryList.momentumVel = Math.max(-4200, Math.min(4200, entryList._touchVel))
+                                            }
+                                            entryList._touchVel = 0
+                                            return
+                                        }
+
+                                        if (event.pixelDelta.y !== 0) {
+                                            entryList.wheelAnimating = false
+                                            entryList.momentumVel = 0
+                                            entryList.wheelTargetY = entryList._setContentY(entryList.contentY - event.pixelDelta.y)
+                                            if (event.phase !== Qt.ScrollMomentum) {
+                                                var now = Date.now()
+                                                var dtSec = (entryList._lastTouchMs > 0) ? Math.max(0.004, (now - entryList._lastTouchMs) / 1000.0) : 0.016
+                                                if (dtSec > 0.12) {
+                                                    entryList._touchVel = 0
+                                                } else {
+                                                    var instVel = (-event.pixelDelta.y) / dtSec
+                                                    entryList._touchVel = entryList._touchVel * 0.55 + instVel * 0.45
+                                                }
+                                                entryList._lastTouchMs = now
+                                            } else {
+                                                entryList._touchVel = 0
+                                            }
                                         } else if (event.angleDelta.y !== 0) {
+                                            entryList.momentumVel = 0
+                                            entryList._touchVel = 0
                                             var lines = (Qt.styleHints && Qt.styleHints.wheelScrollLines > 0) ? Qt.styleHints.wheelScrollLines : 3
                                             var delta = -(event.angleDelta.y / 120.0) * (lines * 36.0)
-                                            var base = entryList.wheelAnimating ? entryList.wheelTargetY : entryList.contentY
+                                            var reversing = entryList.wheelAnimating
+                                                && ((delta > 0 && entryList.wheelTargetY < entryList.contentY)
+                                                    || (delta < 0 && entryList.wheelTargetY > entryList.contentY))
+                                            var base = (entryList.wheelAnimating && !reversing) ? entryList.wheelTargetY : entryList.contentY
                                             var nextY = Math.max(0, Math.min(entryList.maxScrollY, base + delta))
                                             entryList.wheelTargetY = nextY
-                                            entryList.wheelAnimating = true
-                                            listScrollAnim.stop()
-                                            listScrollAnim.from = entryList.contentY
-                                            listScrollAnim.to = nextY
-                                            listScrollAnim.start()
+                                            if (Math.abs(nextY - entryList.contentY) > 0.35) {
+                                                entryList.wheelAnimating = true
+                                            } else {
+                                                entryList._setContentY(nextY)
+                                                entryList.wheelAnimating = false
+                                            }
                                         }
                                     }
                                 }
@@ -1281,8 +1352,8 @@ Item {
                                     property real dragStartContentY: 0
 
                                     onPressed: (mouse) => {
-                                        listScrollAnim.stop()
                                         entryList.wheelAnimating = false
+                                        entryList.momentumVel = 0
                                         if (mouse.y >= fbScrollBar.thumbY && mouse.y <= fbScrollBar.thumbY + fbScrollBar.thumbH) {
                                             dragStartY = mouse.y
                                             dragStartContentY = entryList.contentY

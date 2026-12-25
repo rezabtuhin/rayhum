@@ -105,7 +105,7 @@ int main(int argc, char *argv[])
     std::setlocale(LC_NUMERIC, "C");
 
     QCommandLineParser parser;
-    parser.setApplicationDescription(QStringLiteral("Rayhum — modern desktop media player powered by libmpv"));
+    parser.setApplicationDescription(QStringLiteral("Rayhum - Desktop media player powered by libmpv"));
     parser.addHelpOption();
     parser.addVersionOption();
     parser.addPositionalArgument(QStringLiteral("media"), QStringLiteral("Media file(s) or URL(s) to play"), QStringLiteral("[media...]"));

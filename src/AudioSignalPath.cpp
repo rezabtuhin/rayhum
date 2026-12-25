@@ -896,12 +896,12 @@ QVariantMap buildViewModel(const ObservationSnapshot &snapshot)
             : QStringLiteral("Playing at its original %1 rate without resampling in Rayhum.").arg(outRateText);
     } else if (statusCode == QLatin1String("rate-changed")) {
         headlineSub = !backend.isEmpty()
-            ? QStringLiteral("Read from the song at %1, then sent to %2 at %3.").arg(decRateText, backend, outRateText)
-            : QStringLiteral("Read from the song at %1, then output at %2.").arg(decRateText, outRateText);
+            ? QStringLiteral("Decoded at %1, then sent to %2 at %3.").arg(decRateText, backend, outRateText)
+            : QStringLiteral("Decoded at %1, then output at %2.").arg(decRateText, outRateText);
     } else if (statusCode == QLatin1String("checking")) {
         headlineSub = QStringLiteral("Checking the active audio rate with your system\u2026");
     } else {
-        headlineSub = QStringLiteral("Rayhum can\u2019t confirm whether the sample rate changed.");
+        headlineSub = QStringLiteral("Rayhum could not confirm whether the sample rate changed.");
     }
 
     // Plain-English source row
@@ -918,11 +918,11 @@ QVariantMap buildViewModel(const ObservationSnapshot &snapshot)
     const QString srcPlainLine = srcPlainParts.isEmpty() ? QStringLiteral("File details unavailable") : joinComma(srcPlainParts);
     QString srcPlainNote;
     if (lossless && srcPrec.bits > 0) {
-        srcPlainNote = QStringLiteral("Full audio detail preserved when this file was saved.");
+        srcPlainNote = QStringLiteral("Lossless file. All original audio data is intact.");
     } else if (lossless) {
-        srcPlainNote = QStringLiteral("Lossless file; original bit depth isn\u2019t reported by mpv.");
+        srcPlainNote = QStringLiteral("Lossless file. Original bit depth is not reported.");
     } else if (lossy) {
-        srcPlainNote = QStringLiteral("Compressed format to keep file size smaller; no fixed PCM bit depth.");
+        srcPlainNote = QStringLiteral("Compressed audio format with no fixed PCM bit depth.");
     }
     const QString srcRight = !bitrateText.isEmpty() ? bitrateText : codecLabel;
 
@@ -935,9 +935,9 @@ QVariantMap buildViewModel(const ObservationSnapshot &snapshot)
         const QString joined = joinComma({fmtText, decRateText, decCh});
         decPlainLine = joined.isEmpty() ? QStringLiteral("Decoded for playback") : QStringLiteral("Decoded to %1").arg(joined);
         if (is32BitIntContainer(snapshot.decoder.format) && !lossy && srcPrec.bits > 0 && srcPrec.bits < 32 && !srcPrec.isFloat) {
-            decPlainNote = QStringLiteral("Your %1-bit audio is padded into a 32-bit slot during playback \u2014 no detail is added or lost.").arg(srcPrec.bits);
+            decPlainNote = QStringLiteral("Padded from %1-bit into a 32-bit container for playback. Nothing is added or lost.").arg(srcPrec.bits);
         } else if (is32BitIntContainer(snapshot.decoder.format) && !lossy && srcPrec.bits == 0) {
-            decPlainNote = QStringLiteral("Uses a 32-bit playback container; original bit depth is unknown.");
+            decPlainNote = QStringLiteral("Decoded into a 32-bit container. Original bit depth is unknown.");
         }
     } else {
         decPlainLine = snapshot.outputCheckTimedOut ? QStringLiteral("Decoded format unknown") : QStringLiteral("Checking decoded format\u2026");
@@ -978,7 +978,7 @@ QVariantMap buildViewModel(const ObservationSnapshot &snapshot)
     const QString procPlainLine = joinComma(procPlainParts);
     QString procPlainNote;
     if (rgConfigured) {
-        procPlainNote = QStringLiteral("A ReplayGain preference is set, which doesn\u2019t prove gain was applied to this track.");
+        procPlainNote = QStringLiteral("ReplayGain is enabled in settings, which does not confirm gain was applied to this track.");
     } else if (qAbs(snapshot.speed - 1.0) >= 0.005 && snapshot.pitchCorrectionKnown && snapshot.pitchCorrection) {
         procPlainNote = QStringLiteral("Pitch correction is on so voices stay in tune.");
     }
@@ -1016,11 +1016,11 @@ QVariantMap buildViewModel(const ObservationSnapshot &snapshot)
         : (snapshot.output.valid ? QStringLiteral("ok") : QStringLiteral("unknown"));
 
     // Plain-English hardware row
-    const QString hwPlainLine = QStringLiteral("Rayhum can\u2019t see your physical device\u2019s rate or Bluetooth codec.");
+    const QString hwPlainLine = QStringLiteral("Rayhum cannot see your output device's sample rate or wireless codec.");
     QString hwPlainNote;
     if (!devPref.isEmpty()) {
         if (devPref.compare(QLatin1String("auto"), Qt::CaseInsensitive) == 0) {
-            hwPlainNote = QStringLiteral("Output preference: Automatic (active device isn\u2019t reported).");
+            hwPlainNote = QStringLiteral("Output preference: Automatic (active device is not reported).");
         } else {
             QString matchedDesc;
             for (const DeviceFact &d : snapshot.deviceList) {
@@ -1033,12 +1033,12 @@ QVariantMap buildViewModel(const ObservationSnapshot &snapshot)
                 .arg(!matchedDesc.isEmpty() ? matchedDesc : devPref);
         }
     } else {
-        hwPlainNote = QStringLiteral("Controlled by your operating system after audio leaves Rayhum.");
+        hwPlainNote = QStringLiteral("Managed by your operating system after audio leaves Rayhum.");
     }
 
     QString footerHint;
     if (!backend.isEmpty() && !outRateText.isEmpty()) {
-        footerHint = QStringLiteral("Rayhum sends %1 audio to %2. Your OS audio settings, DAC, or Bluetooth headphones may still resample or compress it.")
+        footerHint = QStringLiteral("Rayhum sends %1 audio to %2. Your system mixer, DAC, or headphones may still resample or compress it.")
             .arg(outRateText, backend);
     } else {
         footerHint = summaryText;

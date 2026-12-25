@@ -521,7 +521,7 @@ QString LyricsManager::currentTrackLabel() const
 {
     if (m_req.song.isEmpty()) return {};
     if (m_req.artist.isEmpty()) return m_req.song;
-    return m_req.song + QStringLiteral(" — ") + m_req.artist;
+    return m_req.song + QStringLiteral(" - ") + m_req.artist;
 }
 
 bool LyricsManager::isUsableSource(const Source &s)

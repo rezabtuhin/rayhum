@@ -14,7 +14,7 @@ Window {
     height: appSettings.windowHeight
     minimumWidth: 820
     minimumHeight: 540
-    title: mpv.hasMedia ? (mpv.mediaTitle + " — Rayhum") : "Rayhum"
+    title: mpv.hasMedia ? (mpv.mediaTitle + " - Rayhum") : "Rayhum"
     color: "transparent"
     flags: Qt.Window | Qt.FramelessWindowHint
 

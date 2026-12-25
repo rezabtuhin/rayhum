@@ -258,7 +258,7 @@ Item {
             if (res.renamed) parts.push("renamed")
             if (res.tagsWritten) parts.push("metadata updated")
             if (res.permissionsUpdated) parts.push("permissions updated")
-            root.toastRequested(parts.length > 0 ? ("Saved — " + parts.join(", ")) : "Properties saved")
+            root.toastRequested(parts.length > 0 ? ("Saved: " + parts.join(", ")) : "Properties saved")
         }
     }
 
@@ -917,7 +917,7 @@ Item {
                                                 ? ("Video Stream #" + modelData.index)
                                                 : "Video Stream"
                                             if (modelData.language) t += "  ·  " + modelData.language
-                                            if (modelData.title) t += "  —  " + modelData.title
+                                            if (modelData.title) t += "  ·  " + modelData.title
                                             return t
                                         }
                                         badgeText: modelData.isDefault ? "Default" : ""
@@ -945,7 +945,7 @@ Item {
                                                 ? ("Audio Stream #" + modelData.index)
                                                 : "Audio Stream"
                                             if (modelData.language) t += "  ·  " + modelData.language
-                                            if (modelData.title) t += "  —  " + modelData.title
+                                            if (modelData.title) t += "  ·  " + modelData.title
                                             return t
                                         }
                                         badgeText: modelData.isDefault ? "Default" : ""
