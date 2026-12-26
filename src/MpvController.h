@@ -68,6 +68,9 @@ class MpvController : public QObject {
     Q_PROPERTY(double audioDelay READ audioDelay WRITE setAudioDelay NOTIFY audioDelayChanged)
     Q_PROPERTY(double subScale READ subScale WRITE setSubScale NOTIFY subScaleChanged)
     Q_PROPERTY(bool subVisible READ subVisible WRITE setSubVisible NOTIFY subVisibleChanged)
+    Q_PROPERTY(QString currentSubText READ currentSubText NOTIFY currentSubTextChanged)
+    Q_PROPERTY(double videoAspect READ videoAspect NOTIFY videoGeometryChanged)
+    Q_PROPERTY(QVariantMap osdDimensions READ osdDimensions NOTIFY videoGeometryChanged)
 
     Q_PROPERTY(bool deband READ deband WRITE setDeband NOTIFY videoSettingsChanged)
     Q_PROPERTY(bool deinterlace READ deinterlace WRITE setDeinterlace NOTIFY videoSettingsChanged)
@@ -140,6 +143,9 @@ public:
     double audioDelay() const { return m_audioDelay; }
     double subScale() const { return m_subScale; }
     bool subVisible() const { return m_subVisible; }
+    QString currentSubText() const { return m_currentSubText; }
+    double videoAspect() const { return m_videoAspect; }
+    QVariantMap osdDimensions() const { return m_osdDimensions; }
 
     bool deband() const { return m_deband; }
     bool deinterlace() const { return m_deinterlace; }
@@ -223,6 +229,12 @@ public:
     Q_INVOKABLE void captureScreenshotFrame(bool includeSubtitles = true);
 
     Q_INVOKABLE void applyEngineSettings(const QVariantMap &settings);
+    Q_INVOKABLE void applySubtitleSettings(const QVariantMap &subSettings);
+    Q_INVOKABLE QVariantMap computeVideoRect(double viewportW, double viewportH) const;
+    Q_INVOKABLE QVariantMap computeSubtitleBounds(double viewportW, double viewportH,
+                                                  bool keepInsideVideoFrame,
+                                                  int maxWidthPct,
+                                                  int verticalPosPct) const;
     Q_INVOKABLE void flushPlaybackState();
     Q_INVOKABLE bool restoreLastSession();
     Q_INVOKABLE void setProperty(const QString &name, const QVariant &value);
@@ -264,6 +276,8 @@ signals:
     void audioDelayChanged();
     void subScaleChanged();
     void subVisibleChanged();
+    void currentSubTextChanged();
+    void videoGeometryChanged();
     void videoSettingsChanged();
     void techInfoChanged();
     void audioSignalPathChanged();
@@ -371,6 +385,9 @@ private:
     double m_audioDelay = 0.0;
     double m_subScale = 1.0;
     bool m_subVisible = true;
+    QString m_currentSubText;
+    double m_videoAspect = 0.0;
+    QVariantMap m_osdDimensions;
 
     bool m_deband = false;
     bool m_deinterlace = false;

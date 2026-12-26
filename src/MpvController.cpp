@@ -1,4 +1,5 @@
 #include "MpvController.h"
+#include "SubtitleStyle.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -75,7 +76,10 @@ enum PropId : uint64_t {
     PROP_FILE_FORMAT,
     PROP_DEMUXER_VIA_NETWORK,
     PROP_SEEKABLE,
-    PROP_PARTIALLY_SEEKABLE
+    PROP_PARTIALLY_SEEKABLE,
+    PROP_SUB_TEXT,
+    PROP_VIDEO_ASPECT,
+    PROP_OSD_DIMENSIONS
 };
 
 QString normalizeMediaPath(const QString &input) {
@@ -219,6 +223,9 @@ MpvController::MpvController(double initialVolume, bool initialMuted, QObject *p
     mpv_observe_property(m_mpv, PROP_DEMUXER_VIA_NETWORK, "demuxer-via-network", MPV_FORMAT_FLAG);
     mpv_observe_property(m_mpv, PROP_SEEKABLE, "seekable", MPV_FORMAT_FLAG);
     mpv_observe_property(m_mpv, PROP_PARTIALLY_SEEKABLE, "partially-seekable", MPV_FORMAT_FLAG);
+    mpv_observe_property(m_mpv, PROP_SUB_TEXT, "sub-text", MPV_FORMAT_STRING);
+    mpv_observe_property(m_mpv, PROP_VIDEO_ASPECT, "video-params/aspect", MPV_FORMAT_DOUBLE);
+    mpv_observe_property(m_mpv, PROP_OSD_DIMENSIONS, "osd-dimensions", MPV_FORMAT_NODE);
 
     mpv_hook_add(m_mpv, HOOK_ON_LOAD, "on_load", 50);
     mpv_hook_add(m_mpv, HOOK_ON_PRELOADED, "on_preloaded", 50);
@@ -942,12 +949,14 @@ void MpvController::handlePropertyChange(uint64_t propId, mpv_event_property *pr
         if (prop->format == MPV_FORMAT_INT64) {
             m_videoRotate = static_cast<int>(*static_cast<int64_t *>(prop->data));
             emit videoSettingsChanged();
+            emit videoGeometryChanged();
         }
         break;
     case PROP_VIDEO_ZOOM:
         if (prop->format == MPV_FORMAT_DOUBLE) {
             m_videoZoom = *static_cast<double *>(prop->data);
             emit videoSettingsChanged();
+            emit videoGeometryChanged();
         }
         break;
     case PROP_ASPECT_OVERRIDE:
@@ -955,6 +964,7 @@ void MpvController::handlePropertyChange(uint64_t propId, mpv_event_property *pr
             QString val = QString::fromUtf8(*static_cast<char **>(prop->data));
             m_aspectOverride = normalizeAspectString(val);
             emit videoSettingsChanged();
+            emit videoGeometryChanged();
         }
         break;
     case PROP_HWDEC_CURRENT:
@@ -971,12 +981,44 @@ void MpvController::handlePropertyChange(uint64_t propId, mpv_event_property *pr
         m_videoWidth = (prop->format == MPV_FORMAT_INT64)
             ? static_cast<int>(*static_cast<int64_t *>(prop->data)) : 0;
         emit techInfoChanged();
+        emit videoGeometryChanged();
         break;
     case PROP_HEIGHT:
         m_videoHeight = (prop->format == MPV_FORMAT_INT64)
             ? static_cast<int>(*static_cast<int64_t *>(prop->data)) : 0;
         emit techInfoChanged();
+        emit videoGeometryChanged();
         break;
+    case PROP_SUB_TEXT: {
+        const QString nextSub = (prop->format == MPV_FORMAT_STRING && prop->data)
+            ? QString::fromUtf8(*static_cast<char **>(prop->data)).trimmed()
+            : QString();
+        if (m_currentSubText != nextSub) {
+            m_currentSubText = nextSub;
+            emit currentSubTextChanged();
+        }
+        break;
+    }
+    case PROP_VIDEO_ASPECT: {
+        const double nextAspect = (prop->format == MPV_FORMAT_DOUBLE && prop->data)
+            ? *static_cast<double *>(prop->data) : 0.0;
+        if (!qFuzzyCompare(m_videoAspect + 1.0, nextAspect + 1.0)) {
+            m_videoAspect = nextAspect;
+            emit videoGeometryChanged();
+        }
+        break;
+    }
+    case PROP_OSD_DIMENSIONS: {
+        QVariantMap nextDims;
+        if (prop->format == MPV_FORMAT_NODE && prop->data) {
+            nextDims = nodeToVariant(static_cast<const mpv_node *>(prop->data)).toMap();
+        }
+        if (m_osdDimensions != nextDims) {
+            m_osdDimensions = nextDims;
+            emit videoGeometryChanged();
+        }
+        break;
+    }
     case PROP_CONTAINER_FPS:
         m_fps = (prop->format == MPV_FORMAT_DOUBLE) ? *static_cast<double *>(prop->data) : 0.0;
         emit techInfoChanged();
@@ -1380,6 +1422,9 @@ void MpvController::clearTransientMetadata()
     const bool hadTech = !m_audioCodec.isEmpty() || m_audioBitrateKbps != 0;
     const bool hadDur = m_duration > 0.0;
 
+    const bool hadSubText = !m_currentSubText.isEmpty();
+    const bool hadAspect = m_videoAspect > 0.0 || !m_osdDimensions.isEmpty();
+
     m_tagTitle.clear();
     m_artist.clear();
     m_album.clear();
@@ -1389,11 +1434,16 @@ void MpvController::clearTransientMetadata()
     m_audioCodec.clear();
     m_audioBitrateKbps = 0;
     m_duration = 0.0;
+    m_currentSubText.clear();
+    m_videoAspect = 0.0;
+    m_osdDimensions.clear();
 
     if (hadMeta) emit metadataChanged();
     if (hadTitle || hadMeta) emit mediaTitleChanged();
     if (hadTech) emit techInfoChanged();
     if (hadDur) emit durationChanged();
+    if (hadSubText) emit currentSubTextChanged();
+    if (hadAspect) emit videoGeometryChanged();
 }
 
 QStringList MpvController::currentQueuePaths() const
@@ -2846,14 +2896,17 @@ void MpvController::addSubtitleFile(const QString &path)
 
 void MpvController::setSubDelay(double sec)
 {
-    double rounded = qRound(sec * 100.0) / 100.0;
-    if (!qFuzzyCompare(m_subDelay, rounded)) {
+    double rounded = qRound(sec * 1000.0) / 1000.0;
+    if (qAbs(rounded) < 0.0005) rounded = 0.0;
+    if (!qFuzzyCompare(m_subDelay + 100.0, rounded + 100.0)) {
         m_subDelay = rounded;
         emit subDelayChanged();
     }
     mpv_set_property_async(m_mpv, 0, "sub-delay", MPV_FORMAT_DOUBLE, &rounded);
     savePlaybackStateNow(true);
-    emit toastMessage(QStringLiteral("Sub delay %1%2s").arg(rounded >= 0 ? QStringLiteral("+") : QString()).arg(rounded, 0, 'f', 1));
+    const int ms = static_cast<int>(qRound(rounded * 1000.0));
+    const QString sign = (ms > 0) ? QStringLiteral("+") : QString();
+    emit toastMessage(QStringLiteral("Subtitle delay %1%2 ms").arg(sign).arg(ms));
 }
 
 void MpvController::setAudioDelay(double sec)
@@ -2921,6 +2974,7 @@ void MpvController::rotateClockwise()
     int64_t nextRot = (m_videoRotate + 90) % 360;
     m_videoRotate = static_cast<int>(nextRot);
     emit videoSettingsChanged();
+    emit videoGeometryChanged();
     mpv_set_property_async(m_mpv, 0, "video-rotate", MPV_FORMAT_INT64, &nextRot);
     savePlaybackStateNow(true);
     emit toastMessage(QStringLiteral("Rotation %1°").arg(nextRot));
@@ -2932,6 +2986,7 @@ void MpvController::setVideoZoom(double zoom)
     if (!qFuzzyCompare(m_videoZoom, clamped)) {
         m_videoZoom = clamped;
         emit videoSettingsChanged();
+        emit videoGeometryChanged();
     }
     mpv_set_property_async(m_mpv, 0, "video-zoom", MPV_FORMAT_DOUBLE, &clamped);
     savePlaybackStateNow(true);
@@ -2943,6 +2998,7 @@ void MpvController::setAspectOverride(const QString &aspect)
     if (m_aspectOverride != normalized) {
         m_aspectOverride = normalized;
         emit videoSettingsChanged();
+        emit videoGeometryChanged();
     }
     const QByteArray val = (normalized == QStringLiteral("auto")) ? QByteArray("-1") : normalized.toUtf8();
     mpv_set_property_string(m_mpv, "video-aspect-override", val.constData());
@@ -2955,6 +3011,7 @@ void MpvController::resetVideoTransforms()
     m_aspectOverride = QStringLiteral("auto");
     m_videoRotate = 0;
     emit videoSettingsChanged();
+    emit videoGeometryChanged();
 
     double zeroZoom = 0.0;
     mpv_set_property_async(m_mpv, 0, "video-zoom", MPV_FORMAT_DOUBLE, &zeroZoom);
@@ -3202,16 +3259,11 @@ void MpvController::applyEngineSettings(const QVariantMap &s)
     setStr("tone-mapping", QStringLiteral("toneMapping"), QStringLiteral("auto"));
     setStr("slang", QStringLiteral("preferredSubLang"), QStringLiteral("en,eng"));
     setStr("alang", QStringLiteral("preferredAudioLang"), QStringLiteral("en,eng"));
-    setStr("sub-font", QStringLiteral("subFont"), QStringLiteral("Inter"));
     setStr("replaygain", QStringLiteral("replayGain"), QStringLiteral("no"));
     if (!m_fileLoaded || debandDefaultChanged) {
         setBool("deband", QStringLiteral("deband"), false);
     }
     setBool("audio-pitch-correction", QStringLiteral("pitchCorrection"), true);
-    setBool("sub-filter-sdh", QStringLiteral("filterSdh"), false);
-
-    double subSize = s.value(QStringLiteral("subFontSize"), 42.0).toDouble();
-    mpv_set_property(m_mpv, "sub-font-size", MPV_FORMAT_DOUBLE, &subSize);
 
     const QString ytdlFmt = s.value(QStringLiteral("ytdlMaxRes"), QStringLiteral("best")).toString();
     if (ytdlFmt == QStringLiteral("1080")) {
@@ -3221,6 +3273,86 @@ void MpvController::applyEngineSettings(const QVariantMap &s)
     } else {
         mpv_set_property_string(m_mpv, "ytdl-format", "bestvideo*+bestaudio/best");
     }
+}
+
+void MpvController::applySubtitleSettings(const QVariantMap &subSettings)
+{
+    if (!m_mpv) return;
+
+    const auto cfg = Rayhum::Subtitles::SubtitleConfig::fromVariantMap(subSettings);
+    const QString resolvedFont = subSettings.value(QStringLiteral("resolvedSubFont"), cfg.fontFamily).toString();
+    const bool hasNativeWeight = subSettings.value(QStringLiteral("subFontHasNativeWeight"), false).toBool();
+    const auto props = Rayhum::Subtitles::computeMpvSubtitleProps(cfg, resolvedFont, hasNativeWeight);
+
+    auto setStr = [&](const char *name, const QString &val) {
+        const QByteArray utf8 = val.toUtf8();
+        mpv_set_property_string(m_mpv, name, utf8.constData());
+    };
+    auto setFlag = [&](const char *name, bool val) {
+        int flag = val ? 1 : 0;
+        mpv_set_property_async(m_mpv, 0, name, MPV_FORMAT_FLAG, &flag);
+    };
+    auto setDouble = [&](const char *name, double val) {
+        mpv_set_property_async(m_mpv, 0, name, MPV_FORMAT_DOUBLE, &val);
+    };
+    auto setInt = [&](const char *name, int64_t val) {
+        mpv_set_property_async(m_mpv, 0, name, MPV_FORMAT_INT64, &val);
+    };
+
+    // Apply all subtitle properties directly in libmpv for instant real-time updates
+    // without restarting playback or reloading the video/subtitle track.
+    setStr("sub-font", props.subFont);
+    setDouble("sub-font-size", props.subFontSize);
+    setFlag("sub-bold", props.subBold);
+    setFlag("sub-italic", props.subItalic);
+    setStr("sub-color", props.subColor);
+    setStr("sub-border-style", props.subBorderStyle);
+    setStr("sub-outline-color", props.subOutlineColor);
+    setDouble("sub-outline-size", props.subOutlineSize);
+    setStr("sub-back-color", props.subBackColor);
+    setDouble("sub-shadow-offset", props.subShadowOffset);
+    setDouble("sub-blur", props.subBlur);
+    setDouble("sub-line-spacing", props.subLineSpacing);
+    setDouble("sub-spacing", props.subSpacing);
+    setFlag("sub-use-margins", props.subUseMargins);
+    setFlag("sub-scale-with-window", props.subScaleWithWindow);
+    setFlag("sub-ass-force-margins", props.subAssForceMargins);
+    setDouble("sub-pos", props.subPos);
+    setStr("sub-align-x", props.subAlignX);
+    setStr("sub-justify", props.subJustify);
+    setInt("sub-margin-x", props.subMarginX);
+    setInt("sub-margin-y", props.subMarginY);
+    setStr("sub-ass-override", props.subAssOverride);
+    setFlag("sub-filter-sdh", props.subFilterSdh);
+}
+
+QVariantMap MpvController::computeVideoRect(double viewportW, double viewportH) const
+{
+    const auto rect = Rayhum::Subtitles::computeRenderedVideoRect(
+        viewportW, viewportH,
+        m_videoWidth, m_videoHeight,
+        m_videoAspect,
+        m_aspectOverride,
+        m_videoZoom,
+        m_videoRotate);
+    return rect.toVariantMap();
+}
+
+QVariantMap MpvController::computeSubtitleBounds(double viewportW, double viewportH,
+                                                 bool keepInsideVideoFrame,
+                                                 int maxWidthPct,
+                                                 int verticalPosPct) const
+{
+    const auto videoRect = Rayhum::Subtitles::computeRenderedVideoRect(
+        viewportW, viewportH,
+        m_videoWidth, m_videoHeight,
+        m_videoAspect,
+        m_aspectOverride,
+        m_videoZoom,
+        m_videoRotate);
+    return Rayhum::Subtitles::computeSubtitleBoundsRect(
+        videoRect, viewportW, viewportH,
+        keepInsideVideoFrame, maxWidthPct, verticalPosPct).toVariantMap();
 }
 
 void MpvController::setProperty(const QString &name, const QVariant &value)

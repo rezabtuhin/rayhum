@@ -142,12 +142,16 @@ int main(int argc, char *argv[])
         return library.savedSessionQueue();
     });
     mpv.applyEngineSettings(settings.toVariantMap());
+    mpv.applySubtitleSettings(settings.subtitleSettingsMap());
 
     QObject::connect(&settings, &AppSettings::settingsChanged, &mpv, [&]() {
         mpv.applyEngineSettings(settings.toVariantMap());
 #ifdef MPV_HAS_MPRIS
         mpris.setEnabled(settings.mediaControls());
 #endif
+    });
+    QObject::connect(&settings, &AppSettings::subtitleSettingsChanged, &mpv, [&]() {
+        mpv.applySubtitleSettings(settings.subtitleSettingsMap());
     });
 
     QObject::connect(&mpv, &MpvController::volumeChanged, &settings, [&]() {

@@ -17,9 +17,29 @@ class AppSettings : public QObject {
     Q_PROPERTY(QString replayGain READ replayGain WRITE setReplayGain NOTIFY settingsChanged)
     Q_PROPERTY(QString preferredAudioLang READ preferredAudioLang WRITE setPreferredAudioLang NOTIFY settingsChanged)
     Q_PROPERTY(QString preferredSubLang READ preferredSubLang WRITE setPreferredSubLang NOTIFY settingsChanged)
-    Q_PROPERTY(QString subFont READ subFont WRITE setSubFont NOTIFY settingsChanged)
-    Q_PROPERTY(double subFontSize READ subFontSize WRITE setSubFontSize NOTIFY settingsChanged)
-    Q_PROPERTY(bool filterSdh READ filterSdh WRITE setFilterSdh NOTIFY settingsChanged)
+    Q_PROPERTY(QString subFont READ subFont WRITE setSubFont NOTIFY subtitleSettingsChanged)
+    Q_PROPERTY(double subFontSize READ subFontSize WRITE setSubFontSize NOTIFY subtitleSettingsChanged)
+    Q_PROPERTY(int subSizePct READ subSizePct WRITE setSubSizePct NOTIFY subtitleSettingsChanged)
+    Q_PROPERTY(QString subFontWeight READ subFontWeight WRITE setSubFontWeight NOTIFY subtitleSettingsChanged)
+    Q_PROPERTY(bool subItalic READ subItalic WRITE setSubItalic NOTIFY subtitleSettingsChanged)
+    Q_PROPERTY(QString subTextColor READ subTextColor WRITE setSubTextColor NOTIFY subtitleSettingsChanged)
+    Q_PROPERTY(int subTextOpacity READ subTextOpacity WRITE setSubTextOpacity NOTIFY subtitleSettingsChanged)
+    Q_PROPERTY(QString subEdgeStyle READ subEdgeStyle WRITE setSubEdgeStyle NOTIFY subtitleSettingsChanged)
+    Q_PROPERTY(QString subEdgeColor READ subEdgeColor WRITE setSubEdgeColor NOTIFY subtitleSettingsChanged)
+    Q_PROPERTY(double subEdgeThickness READ subEdgeThickness WRITE setSubEdgeThickness NOTIFY subtitleSettingsChanged)
+    Q_PROPERTY(QString subBgColor READ subBgColor WRITE setSubBgColor NOTIFY subtitleSettingsChanged)
+    Q_PROPERTY(int subBgOpacity READ subBgOpacity WRITE setSubBgOpacity NOTIFY subtitleSettingsChanged)
+    Q_PROPERTY(int subBgPadding READ subBgPadding WRITE setSubBgPadding NOTIFY subtitleSettingsChanged)
+    Q_PROPERTY(int subBgRadius READ subBgRadius WRITE setSubBgRadius NOTIFY subtitleSettingsChanged)
+    Q_PROPERTY(double subLineHeight READ subLineHeight WRITE setSubLineHeight NOTIFY subtitleSettingsChanged)
+    Q_PROPERTY(double subLetterSpacing READ subLetterSpacing WRITE setSubLetterSpacing NOTIFY subtitleSettingsChanged)
+    Q_PROPERTY(int subVerticalPos READ subVerticalPos WRITE setSubVerticalPos NOTIFY subtitleSettingsChanged)
+    Q_PROPERTY(QString subAlignX READ subAlignX WRITE setSubAlignX NOTIFY subtitleSettingsChanged)
+    Q_PROPERTY(int subMaxWidth READ subMaxWidth WRITE setSubMaxWidth NOTIFY subtitleSettingsChanged)
+    Q_PROPERTY(bool subKeepInsideVideo READ subKeepInsideVideo WRITE setSubKeepInsideVideo NOTIFY subtitleSettingsChanged)
+    Q_PROPERTY(bool subOverrideStyled READ subOverrideStyled WRITE setSubOverrideStyled NOTIFY subtitleSettingsChanged)
+    Q_PROPERTY(bool filterSdh READ filterSdh WRITE setFilterSdh NOTIFY subtitleSettingsChanged)
+    Q_PROPERTY(QVariantList availableSubtitleFonts READ availableSubtitleFonts CONSTANT)
     Q_PROPERTY(bool resumePlayback READ resumePlayback WRITE setResumePlayback NOTIFY settingsChanged)
     Q_PROPERTY(QString ytdlMaxRes READ ytdlMaxRes WRITE setYtdlMaxRes NOTIFY settingsChanged)
     Q_PROPERTY(bool autoOpenTheater READ autoOpenTheater WRITE setAutoOpenTheater NOTIFY settingsChanged)
@@ -86,8 +106,70 @@ public:
     double subFontSize() const;
     void setSubFontSize(double v);
 
+    int subSizePct() const;
+    void setSubSizePct(int v);
+
+    QString subFontWeight() const;
+    void setSubFontWeight(const QString &v);
+
+    bool subItalic() const;
+    void setSubItalic(bool v);
+
+    QString subTextColor() const;
+    void setSubTextColor(const QString &v);
+
+    int subTextOpacity() const;
+    void setSubTextOpacity(int v);
+
+    QString subEdgeStyle() const;
+    void setSubEdgeStyle(const QString &v);
+
+    QString subEdgeColor() const;
+    void setSubEdgeColor(const QString &v);
+
+    double subEdgeThickness() const;
+    void setSubEdgeThickness(double v);
+
+    QString subBgColor() const;
+    void setSubBgColor(const QString &v);
+
+    int subBgOpacity() const;
+    void setSubBgOpacity(int v);
+
+    int subBgPadding() const;
+    void setSubBgPadding(int v);
+
+    int subBgRadius() const;
+    void setSubBgRadius(int v);
+
+    double subLineHeight() const;
+    void setSubLineHeight(double v);
+
+    double subLetterSpacing() const;
+    void setSubLetterSpacing(double v);
+
+    int subVerticalPos() const;
+    void setSubVerticalPos(int v);
+
+    QString subAlignX() const;
+    void setSubAlignX(const QString &v);
+
+    int subMaxWidth() const;
+    void setSubMaxWidth(int v);
+
+    bool subKeepInsideVideo() const;
+    void setSubKeepInsideVideo(bool v);
+
+    bool subOverrideStyled() const;
+    void setSubOverrideStyled(bool v);
+
     bool filterSdh() const;
     void setFilterSdh(bool v);
+
+    QVariantList availableSubtitleFonts() const;
+    QString resolveSubtitleFontForWeight(const QString &family, const QString &weight, bool *hasNativeWeight = nullptr) const;
+    Q_INVOKABLE QVariantMap subtitleSettingsMap() const;
+    Q_INVOKABLE void resetSubtitleDefaults();
 
     bool resumePlayback() const;
     void setResumePlayback(bool v);
@@ -149,12 +231,17 @@ public:
 
 signals:
     void settingsChanged();
+    void subtitleSettingsChanged();
     void themeChanged();
     void viewModeChanged();
 
 private:
     static bool detectSystemDark();
+    void ensureFontCacheLoaded() const;
 
     QSettings m_settings;
     bool m_systemIsDark = true;
+    mutable bool m_fontCacheLoaded = false;
+    mutable QStringList m_installedFamilies;
+    mutable QVariantList m_subtitleFonts;
 };

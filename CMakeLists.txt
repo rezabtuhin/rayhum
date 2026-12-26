@@ -135,6 +135,8 @@ qt_add_executable(rayhum
     src/SeekPreviewItem.cpp
     src/AudioSignalPath.h
     src/AudioSignalPath.cpp
+    src/SubtitleStyle.h
+    src/SubtitleStyle.cpp
     src/AudioWaveformItem.h
     src/AudioWaveformItem.cpp
     src/LyricsManager.h
@@ -186,6 +188,8 @@ qt_add_qml_module(rayhum
         qml/components/PropertiesModal.qml
         qml/components/ScreenshotModal.qml
         qml/components/SettingsModal.qml
+        qml/components/SubtitleSettingsPanel.qml
+        qml/components/SubtitlePreviewOverlay.qml
         qml/components/MediaContextMenu.qml
         qml/components/ViewModeSwitcher.qml
         qml/components/SegmentedTabs.qml
@@ -295,6 +299,14 @@ if(RAYHUM_BUILD_TESTS)
         target_include_directories(test_audio_signal_path PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
         target_link_libraries(test_audio_signal_path PRIVATE Qt6::Core Qt6::Test)
         add_test(NAME test_audio_signal_path COMMAND test_audio_signal_path)
+
+        add_executable(test_subtitle_style
+            tests/test_subtitle_style.cpp
+            src/SubtitleStyle.cpp
+        )
+        target_include_directories(test_subtitle_style PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+        target_link_libraries(test_subtitle_style PRIVATE Qt6::Core Qt6::Test)
+        add_test(NAME test_subtitle_style COMMAND test_subtitle_style)
     else()
         message(WARNING "RAYHUM_BUILD_TESTS=ON but Qt6::Test was not found; skipping unit tests.")
     endif()

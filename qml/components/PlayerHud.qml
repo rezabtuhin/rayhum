@@ -22,6 +22,7 @@ Item {
     signal backToLibrary()
     signal toggleFullscreen()
     signal loadSubtitleRequested()
+    signal openSubtitleSettingsRequested()
     signal setAudioRightPane(string pane)
     signal signalPathRequested(bool viaKeyboard)
 
@@ -1279,6 +1280,10 @@ Item {
                 }
 
                 onLoadSubtitleRequested: root.loadSubtitleRequested()
+                onOpenSubtitleSettingsRequested: {
+                    root.closePopover()
+                    root.openSubtitleSettingsRequested()
+                }
                 onInteractionOccurred: root.wakeHud()
             }
         }

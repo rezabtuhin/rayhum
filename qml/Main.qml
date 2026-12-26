@@ -857,6 +857,25 @@ Window {
         }
     }
 
+    // Live on-video subtitle preview overlay (shown only while tuning Subtitle Settings
+    // when no real subtitle cue is currently visible at the active timestamp)
+    SubtitlePreviewOverlay {
+        id: subtitlePreviewOverlay
+        z: 14
+        x: mpvVideo.x
+        y: mpvVideo.y
+        width: mpvVideo.width
+        height: mpvVideo.height
+        active: mpv.hasVideo
+            && appWindow.theaterMode
+            && !appWindow.theaterAnimating
+            && mpv.subVisible
+            && mpv.currentSubText.length === 0
+            && ((settingsModal.opened && settingsModal.activeSection === "subtitles")
+                || playerHud.activePopover === "tracks")
+        showFrameGuide: settingsModal.opened && settingsModal.activeSection === "subtitles"
+    }
+
     // =========================================================================
     // LAYER 3: NETFLIX-STYLE THEATER HUD & NON-MODAL FLOATING POPOVERS
     // =========================================================================
@@ -895,6 +914,7 @@ Window {
             }
         }
         onLoadSubtitleRequested: appWindow.openSubtitlePicker()
+        onOpenSubtitleSettingsRequested: settingsModal.open("subtitles")
     }
 
     // =========================================================================
@@ -1141,6 +1161,7 @@ Window {
         z: 58
         active: false
         readonly property bool opened: item ? item.opened : false
+        readonly property string activeSection: item ? item.activeSection : ""
         function open(sec) { active = true; if (item) item.open(sec) }
         function close() { if (item) item.close() }
         function handleEscape() { return item ? item.handleEscape() : false }
@@ -1150,7 +1171,8 @@ Window {
                 anchors.fill: parent
                 enabled: !fileBrowserModal.opened && !colorPickerModal.opened
                 onAddFolderRequested: (k) => appWindow.openAddFolderPicker(k)
-                onCustomColorRequested: (c) => colorPickerModal.openPicker(c, "Choose accent color")
+                onCustomColorRequested: (c) => colorPickerModal.openPickerFor("accent", c, "Choose accent color")
+                onSubtitleColorRequested: (targetKey, c, title) => colorPickerModal.openPickerFor(targetKey, c, title)
                 onVisibleChanged: if (!visible && !opened) settingsUnloadTimer.restart()
             }
         }
@@ -1309,16 +1331,32 @@ Window {
         anchors.fill: parent
         z: 65
         active: false
+        property string colorTarget: "accent"
         readonly property bool opened: item ? item.opened : false
-        function openPicker(hex, title) { active = true; if (item) item.openPicker(hex, title) }
+        function openPicker(hex, title) { openPickerFor("accent", hex, title) }
+        function openPickerFor(targetKey, hex, title) {
+            colorTarget = targetKey || "accent"
+            active = true
+            if (item) item.openPicker(hex, title)
+        }
         function close() { if (item) item.close() }
         function handleEscape() { return item ? item.handleEscape() : false }
 
         sourceComponent: Component {
             ColorPickerModal {
                 anchors.fill: parent
-                onAccepted: (hex) => appSettings.accentColor = hex
-                onResetRequested: appSettings.accentColor = ""
+                onAccepted: (hex) => {
+                    if (colorPickerModal.colorTarget === "subText") appSettings.subTextColor = hex
+                    else if (colorPickerModal.colorTarget === "subEdge") appSettings.subEdgeColor = hex
+                    else if (colorPickerModal.colorTarget === "subBg") appSettings.subBgColor = hex
+                    else appSettings.accentColor = hex
+                }
+                onResetRequested: {
+                    if (colorPickerModal.colorTarget === "subText") appSettings.subTextColor = "#FFFFFF"
+                    else if (colorPickerModal.colorTarget === "subEdge") appSettings.subEdgeColor = "#000000"
+                    else if (colorPickerModal.colorTarget === "subBg") appSettings.subBgColor = "#000000"
+                    else appSettings.accentColor = ""
+                }
                 onVisibleChanged: if (!visible && !opened) colorUnloadTimer.restart()
             }
         }

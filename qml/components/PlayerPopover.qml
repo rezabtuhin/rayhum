@@ -22,6 +22,7 @@ Item {
     Behavior on openProgress { NumberAnimation { duration: 165; easing.type: Easing.OutCubic } }
 
     signal loadSubtitleRequested()
+    signal openSubtitleSettingsRequested()
     signal interactionOccurred()
 
     onActiveKindChanged: {
@@ -536,28 +537,113 @@ Item {
 
                 Rectangle { Layout.fillWidth: true; height: 1; color: "#1AFFFFFF" }
 
-                // Subtitle Timing & Size steppers (Subtitles tab)
+                // Subtitle Timing, Size, Video-Frame Bounds & Full Style Settings (Subtitles tab)
                 ColumnLayout {
                     visible: root.tracksSubTab === "subtitles"
                     Layout.fillWidth: true
                     spacing: 10
 
                     PopStepperRow {
-                        label: "Subtitle timing"
-                        valueText: (mpv.subDelay >= 0 ? "+" : "") + mpv.subDelay.toFixed(1) + "s"
-                        modified: Math.abs(mpv.subDelay) >= 0.05
-                        onMinus: { mpv.setSubDelay(mpv.subDelay - 0.1); root.interactionOccurred() }
-                        onPlus:  { mpv.setSubDelay(mpv.subDelay + 0.1); root.interactionOccurred() }
+                        label: "Subtitle delay"
+                        valueText: {
+                            var ms = Math.round(mpv.subDelay * 1000)
+                            if (Math.abs(ms) < 5) return "0 ms"
+                            return (ms > 0 ? "+" : "") + ms + " ms"
+                        }
+                        modified: Math.abs(mpv.subDelay) >= 0.005
+                        onMinus: { mpv.setSubDelay(mpv.subDelay - 0.05); root.interactionOccurred() }
+                        onPlus:  { mpv.setSubDelay(mpv.subDelay + 0.05); root.interactionOccurred() }
                         onReset: { mpv.setSubDelay(0.0); root.interactionOccurred() }
                     }
 
                     PopStepperRow {
                         label: "Subtitle size"
-                        valueText: Math.round(mpv.subScale * 100) + "%"
-                        modified: Math.abs(mpv.subScale - 1.0) >= 0.01
-                        onMinus: { mpv.setSubScale(mpv.subScale - 0.1); root.interactionOccurred() }
-                        onPlus:  { mpv.setSubScale(mpv.subScale + 0.1); root.interactionOccurred() }
-                        onReset: { mpv.setSubScale(1.0); root.interactionOccurred() }
+                        valueText: appSettings.subSizePct + "%"
+                        modified: appSettings.subSizePct !== 100
+                        onMinus: { appSettings.subSizePct = Math.max(50, appSettings.subSizePct - 5); root.interactionOccurred() }
+                        onPlus:  { appSettings.subSizePct = Math.min(200, appSettings.subSizePct + 5); root.interactionOccurred() }
+                        onReset: { appSettings.subSizePct = 100; root.interactionOccurred() }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: "Keep inside video frame"
+                            color: "#D8FFFFFF"
+                            font.family: Theme.fontBody
+                            font.pixelSize: 12
+                            font.weight: Font.Medium
+                            elide: Text.ElideRight
+                        }
+
+                        Rectangle {
+                            Layout.preferredWidth: 38
+                            Layout.preferredHeight: 20
+                            radius: 10
+                            color: appSettings.subKeepInsideVideo ? root.accentColor : "#2EFFFFFF"
+                            Behavior on color { ColorAnimation { duration: 130 } }
+
+                            Rectangle {
+                                width: 16; height: 16; radius: 8
+                                color: "#FFFFFF"
+                                anchors.verticalCenter: parent.verticalCenter
+                                x: appSettings.subKeepInsideVideo ? parent.width - width - 2 : 2
+                                Behavior on x { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    appSettings.subKeepInsideVideo = !appSettings.subKeepInsideVideo
+                                    root.interactionOccurred()
+                                }
+                            }
+                        }
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 32
+                        radius: 9
+                        color: subStyleBtnArea.pressed ? "#28FFFFFF" : (subStyleBtnArea.containsMouse ? "#1CFFFFFF" : "#12FFFFFF")
+                        border.width: 1
+                        border.color: subStyleBtnArea.containsMouse ? "#38FFFFFF" : "#1EFFFFFF"
+                        Behavior on color { ColorAnimation { duration: 110 } }
+
+                        Row {
+                            anchors.centerIn: parent
+                            spacing: 6
+                            IconGlyph {
+                                anchors.verticalCenter: parent.verticalCenter
+                                name: "sliders"
+                                width: 13; height: 13
+                                strokeWidth: 1.9
+                                color: root.accentColor
+                            }
+                            Text {
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: "Subtitle appearance & position..."
+                                color: "#F2FFFFFF"
+                                font.family: Theme.fontBody
+                                font.pixelSize: 12
+                                font.weight: Font.Medium
+                            }
+                        }
+
+                        MouseArea {
+                            id: subStyleBtnArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                root.openSubtitleSettingsRequested()
+                                root.interactionOccurred()
+                            }
+                        }
                     }
                 }
 

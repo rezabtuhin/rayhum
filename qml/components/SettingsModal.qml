@@ -18,6 +18,7 @@ Item {
 
     signal addFolderRequested(string kind)
     signal customColorRequested(color currentColor)
+    signal subtitleColorRequested(string targetKey, color currentColor, string title)
 
     readonly property var navGroups: [
         {
@@ -29,11 +30,12 @@ Item {
         {
             heading: "Listening & Video",
             items: [
-                { id: "playback",       label: "Playback",          icon: "play" },
-                { id: "video",          label: "Video & GPU",       icon: "videos" },
-                { id: "audio",          label: "Audio & Subtitles", icon: "volume" },
-                { id: "lyrics",         label: "Lyrics",            icon: "lyrics" },
-                { id: "lyrics-sources", label: "Lyrics sources",    icon: "sliders" }
+                { id: "playback",       label: "Playback",       icon: "play" },
+                { id: "video",          label: "Video & GPU",    icon: "videos" },
+                { id: "audio",          label: "Audio",          icon: "volume" },
+                { id: "subtitles",      label: "Subtitles",      icon: "subtitles" },
+                { id: "lyrics",         label: "Lyrics",         icon: "lyrics" },
+                { id: "lyrics-sources", label: "Lyrics sources", icon: "sliders" }
             ]
         },
         {
@@ -106,7 +108,8 @@ Item {
         "appearance":     "appearance theme dark light device system smoked glass milky frost accent color hex swatch custom picker reset",
         "playback":       "playback resume position tracks speed picture restore open theater play cinema video window system media controls taskbar preview widget hardware keys mpris",
         "video":          "video gpu quality profile scaling antiringing high balanced fast latency hardware decoding hwdec vaapi nvdec vulkan software av1 hevc hdr tone mapping spline bt2390 reinhard clip dolby vision hlg deband debanding filter color banding 8-bit",
-        "audio":          "audio subtitles preserve pitch voices speed scaletempo replaygain loudness normalization volume music track album sdh hearing impaired cues tags strip online stream max resolution yt-dlp url quality 1080p 720p",
+        "audio":          "audio preserve pitch voices speed scaletempo replaygain loudness normalization volume music track album online stream max resolution yt-dlp url quality 1080p 720p",
+        "subtitles":      "subtitles subtitle captions preview font family inter sans serif monospace size weight bold semibold medium italic color opacity edge outline shadow raised depressed background box padding corner radius spacing line height letter sdh hearing impaired position bottom margin alignment left center right max width keep inside video frame pgs letterbox pillarbox delay sync offset milliseconds ass ssa override styled reset defaults",
         "lyrics":         "lyrics karaoke now playing copy source offset song track display text size scale line weight font bold semibold medium background vocals backing ttml lrc romanization translations pronunciation sub-lines quick line transitions scroll animation timing bluetooth delay word-synced trim syllable line-synced cache clear reset tracks",
         "lyrics-sources": "lyrics sources providers priority order enable disable ttml lrc musixmatch lrclib apple synced",
         "library":        "library folders media add video music folder rescan watch history clear",
@@ -1210,7 +1213,7 @@ Item {
                                 }
 
                                 // =============================================
-                                // SECTION: AUDIO & SUBTITLES
+                                // SECTION: AUDIO
                                 // =============================================
                                 ColumnLayout {
                                     visible: root.sectionVisible("audio")
@@ -1219,7 +1222,7 @@ Item {
 
                                     SearchGroupLabel {
                                         visible: root.isSearching
-                                        text: "Audio & Subtitles"
+                                        text: "Audio"
                                     }
 
                                     SettingsGroupCard {
@@ -1244,14 +1247,6 @@ Item {
                                             onSelected: (v) => appSettings.replayGain = v
                                         }
 
-                                        ToggleRow {
-                                            visible: root.matchesSearch("subtitles sdh hearing impaired cues tags strip")
-                                            title: "Hide hearing-impaired (SDH) cues"
-                                            description: "Automatically strip speaker tags and sound descriptions like [music playing]."
-                                            checked: appSettings.filterSdh
-                                            onToggled: (v) => appSettings.filterSdh = v
-                                        }
-
                                         ChoiceRow {
                                             visible: root.matchesSearch("online stream max resolution yt-dlp url quality 1080p 720p")
                                             title: "Online stream max resolution (yt-dlp)"
@@ -1264,6 +1259,26 @@ Item {
                                             ]
                                             onSelected: (v) => appSettings.ytdlMaxRes = v
                                         }
+                                    }
+                                }
+
+                                // =============================================
+                                // SECTION: SUBTITLES
+                                // =============================================
+                                ColumnLayout {
+                                    visible: root.sectionVisible("subtitles")
+                                    Layout.fillWidth: true
+                                    spacing: 10
+
+                                    SearchGroupLabel {
+                                        visible: root.isSearching
+                                        text: "Subtitles"
+                                    }
+
+                                    SubtitleSettingsPanel {
+                                        searchQuery: root.searchQuery
+                                        onCustomColorRequested: (targetKey, currentColor, title) =>
+                                            root.subtitleColorRequested(targetKey, currentColor, title)
                                     }
                                 }
 
